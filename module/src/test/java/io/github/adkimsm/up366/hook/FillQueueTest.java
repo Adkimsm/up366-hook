@@ -15,6 +15,20 @@ import static org.junit.Assert.assertTrue;
 
 public final class FillQueueTest {
     @Test
+    public void requestsForDifferentPaperSnapshotsDoNotMerge() {
+        FillQueue queue = new FillQueue();
+        CurrentQuestionSet.Snapshot first = CurrentQuestionSet.build(
+                new PackageIdentity("p1", "book", "chapter", "1"), java.util.Collections.emptyList(), true);
+        CurrentQuestionSet.Snapshot second = CurrentQuestionSet.build(
+                new PackageIdentity("p2", "book", "chapter", "2"), java.util.Collections.emptyList(), true);
+        queue.submit(answers("q1", "A"), first, json -> { });
+        queue.submit(answers("q2", "B"), second, json -> { });
+        assertEquals(first, queue.poll().snapshot());
+        queue.finishRound();
+        assertEquals(second, queue.poll().snapshot());
+    }
+
+    @Test
     public void pollReturnsTheQueuedRoundAndPendingTracksExecution() {
         FillQueue queue = new FillQueue();
         queue.submit(answers("q1", "A"), json -> { });

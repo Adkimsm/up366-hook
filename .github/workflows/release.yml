@@ -56,6 +56,15 @@ jobs:
       - name: Build signed APK
         run: ./gradlew :module:testDebugUnitTest :module:assembleRelease -PskipSampleTests
 
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+
+      - name: Test common-answer fill adapter
+        run: |
+          npm ci --prefix module/src/test/js --ignore-scripts --no-audit --no-fund
+          node --test module/src/test/js/common-answer.test.cjs
+
       - name: Verify signature and read version
         id: version
         run: |

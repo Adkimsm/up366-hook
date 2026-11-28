@@ -37,7 +37,7 @@ final class CurrentQuestionSet {
         return build(identity, roots, false);
     }
 
-    static Snapshot build(PackageIdentity identity, List<QuestionModel> roots, boolean readOnly) {
+    static Snapshot build(PackageIdentity identity, List<QuestionModel> roots, boolean commonAnswer) {
         PackageIdentity safe = identity == null
                 ? new PackageIdentity("", "", "", "") : identity;
         List<Group> groups = new ArrayList<>();
@@ -45,7 +45,7 @@ final class CurrentQuestionSet {
             for (QuestionModel root : roots) addRoot(root, groups);
         }
         return new Snapshot(safe.packageVersion, safe.bookId, safe.chapterId, safe.pageId,
-                System.currentTimeMillis(), groups, readOnly);
+                System.currentTimeMillis(), groups, commonAnswer);
     }
 
     private static void addRoot(QuestionModel root, List<Group> groups) {
@@ -81,8 +81,11 @@ final class CurrentQuestionSet {
      * Entries without a usable answer are skipped; the values never leave the target process.
      */
     static java.util.Map<String, String> answers() {
+        return answers(current);
+    }
+
+    static java.util.Map<String, String> answers(Snapshot snapshot) {
         java.util.Map<String, String> result = new java.util.LinkedHashMap<>();
-        Snapshot snapshot = snapshotForAutomation();
         if (snapshot == null) return result;
         for (Group group : snapshot.groups) {
             for (Item item : group.items) {
@@ -95,7 +98,7 @@ final class CurrentQuestionSet {
 
     static Snapshot snapshotForAutomation() {
         Snapshot snapshot = current;
-        return snapshot == null || snapshot.readOnly ? null : snapshot;
+        return snapshot == null || snapshot.commonAnswer ? null : snapshot;
     }
 
     /** Renders the material group headers plus the numbered {@code 题干：选项内容} lines. */
@@ -176,17 +179,18 @@ final class CurrentQuestionSet {
         final String pageId;
         final long builtAt;
         final List<Group> groups;
-        final boolean readOnly;
+        // XML papers use the common-answer adapter; legacy fast-forward remains separate.
+        final boolean commonAnswer;
 
         Snapshot(String packageVersion, String bookId, String chapterId, String pageId,
-                 long builtAt, List<Group> groups, boolean readOnly) {
+                 long builtAt, List<Group> groups, boolean commonAnswer) {
             this.packageVersion = packageVersion == null ? "" : packageVersion;
             this.bookId = bookId == null ? "" : bookId;
             this.chapterId = chapterId == null ? "" : chapterId;
             this.pageId = pageId == null ? "" : pageId;
             this.builtAt = builtAt;
             this.groups = Collections.unmodifiableList(new ArrayList<>(groups));
-            this.readOnly = readOnly;
+            this.commonAnswer = commonAnswer;
         }
 
         int itemCount() {

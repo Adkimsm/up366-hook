@@ -75,6 +75,16 @@ flipbook/
 测试通过向上查找 `flipbook/` 来定位样本，因此放在仓库根目录即可，不需要额外配置。
 `flipbook/`、`data/`、`docs/` 与日志均已加入 `.gitignore`，不会被提交。
 
+通用作答填答的 Vue / DOM 集成测试需要 Node.js 22。在 Gradle 单元测试生成脚本后执行：
+
+```bash
+npm ci --prefix module/src/test/js --ignore-scripts --no-audit --no-fund
+node --test module/src/test/js/common-answer.test.cjs
+```
+
+可在运行 Gradle 测试时设置 `UP366_XML_SAMPLE` 指向本地 XML 题包；运行 Node 测试时设置
+`UP366_COMMON_SCRIPTS` 指向通用作答资源的 `assets/scripts/`，额外验证样本整卷和真实选项组件。
+
 ---
 
 ## 4. 使用
@@ -85,6 +95,8 @@ flipbook/
    面板颜色跟随系统深浅色。
 3. 在「开关」页按需开启：网络、WebView、桥、探针、题包解析、本地答案索引。
    对通用作答试卷，开启「题包结构解析」后重新进入练习，即可在「答案」页查看本地 XML 中的单选题答案。
+   开启「自动填答」后，可用「一键填答」填写通用作答单选题；按题目和选项 ID 匹配，并核对页面保存的答案。
+   结果中的 `verified` 为页面已保存的题数；`missing` / `blocked` / `failed` 表示未匹配、不可填写或保存失败。
 4. 「工具」页对当前页面执行 DOM 概要 / 计算样式 / 门控概览（只读，不点击、不改 DOM）。
 5. 自动化（需先在「开关」页打开对应开关）：
    - 「一键填答」：按本地答案索引在答题层点击选项；快进运行中的填答请求会并入快进、先于自动交卷执行；

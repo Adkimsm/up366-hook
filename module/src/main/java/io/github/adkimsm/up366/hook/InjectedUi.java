@@ -1053,7 +1053,7 @@ final class InjectedUi {
                             QuestionSetNameRegistry.bookName(snapshot.bookId),
                             QuestionSetNameRegistry.lastNavigationTitle());
                     setLines.add("套题：" + (name.length() == 0 ? "（未知套题名）" : name));
-                    String source = snapshot.readOnly ? "通用作答试卷"
+                    String source = snapshot.commonAnswer ? "通用作答试卷"
                             : "第 " + (snapshot.pageId.isEmpty() ? "?" : snapshot.pageId) + " 页";
                     setLines.add(source + " · " + snapshot.itemCount() + " 题");
                     setLines.addAll(CurrentQuestionSet.renderAnswerLines(snapshot));

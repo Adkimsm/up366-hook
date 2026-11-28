@@ -5,6 +5,7 @@ build/
 local.properties
 *.iml
 .idea/
+node_modules/
 
 # Release signing (local only, never commit)
 keystore.properties

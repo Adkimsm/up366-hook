@@ -52,7 +52,8 @@ public final class XmlQuestionPackageTest {
         assertEquals(AnswerRecord.SOURCE_LOCAL_XML, result.records.get(0).sourceType);
         CurrentQuestionSet.publish(snapshot);
         try {
-            assertTrue(CurrentQuestionSet.answers().isEmpty());
+            assertEquals(2, CurrentQuestionSet.answers().size());
+            assertNull(CurrentQuestionSet.snapshotForAutomation());
         } finally {
             CurrentQuestionSet.publish(null);
         }

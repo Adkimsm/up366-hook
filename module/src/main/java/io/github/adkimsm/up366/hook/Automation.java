@@ -48,9 +48,20 @@ final class Automation {
 
     /** Clicks every known answer inside the answering slides; merges into a running fast-forward. */
     static void fill(final Activity activity, final Callback callback) {
-        final Map<String, String> answers = CurrentQuestionSet.answers();
+        final CurrentQuestionSet.Snapshot snapshot = CurrentQuestionSet.snapshot();
+        final Map<String, String> answers = CurrentQuestionSet.answers(snapshot);
         if (answers.isEmpty()) {
             deliver(callback, "{\"error\":\"no_answers\"}");
+            return;
+        }
+        if (snapshot.commonAnswer) {
+            WebView target = QuestionPackageRecorder.fillTarget(snapshot);
+            if (target == null || !target.isShown() || !target.hasWindowFocus()) {
+                deliver(callback, "{\"error\":\"paper_not_visible\"}");
+                return;
+            }
+            fillQueue(target).submit(answers, snapshot, sink(callback));
+            pumpFills(target);
             return;
         }
         final Advance run = active;
@@ -271,16 +282,35 @@ final class Automation {
     /** Runs one queued fill round, reports it to every waiting sink and releases the queue. */
     private static void executeFill(final WebView webView, final Advance run, final FillQueue queue,
                                     final FillQueue.Round round, final Runnable done) {
-        evaluate(webView, AutomationScripts.fillScript(round.answers()), json -> {
-            queue.finishRound();
-            if (run != null) run.fills++;
-            LogSink.event("auto_fill_result", "answers", Integer.toString(round.size()),
-                    "result", LogSink.limit(LogSink.redact(json), 300));
-            for (FillQueue.Sink sink : round.sinks()) {
-                if (sink != null) sink.onResult(json);
+        boolean commonAnswer = round.snapshot() != null && round.snapshot().commonAnswer;
+        String script = commonAnswer ? CommonAnswerScripts.fill(round.answers())
+                : AutomationScripts.fillScript(round.answers());
+        // Recheck on the UI thread immediately before evaluating; queued work may outlive a paper.
+        MAIN.post(() -> {
+            if (commonAnswer && (QuestionPackageRecorder.fillTarget(round.snapshot()) != webView
+                    || !webView.isShown() || !webView.hasWindowFocus())) {
+                finishFill(run, queue, round, done, "{\"error\":\"paper_changed\"}");
+                return;
             }
-            done.run();
+            try {
+                webView.evaluateJavascript(script, value -> finishFill(run, queue, round, done,
+                        PageDevTools.unwrapJson(value)));
+            } catch (Throwable error) {
+                finishFill(run, queue, round, done, "{\"error\":\"evaluate_failed\"}");
+            }
         });
+    }
+
+    private static void finishFill(Advance run, FillQueue queue, FillQueue.Round round, Runnable done,
+                                   String json) {
+        queue.finishRound();
+        if (run != null) run.fills++;
+        LogSink.event("auto_fill_result", "answers", Integer.toString(round.size()),
+                "result", LogSink.limit(LogSink.redact(json), 300));
+        for (FillQueue.Sink sink : round.sinks()) {
+            if (sink != null) sink.onResult(json);
+        }
+        done.run();
     }
 
     /** Drives queued fill rounds for a WebView that no fast-forward run is currently stepping. */

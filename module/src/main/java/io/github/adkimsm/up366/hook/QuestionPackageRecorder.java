@@ -22,6 +22,7 @@ final class QuestionPackageRecorder {
     });
     private static final Object REQUESTS = new Object();
     private static Request currentRequest;
+    private static CurrentQuestionSet.Snapshot publishedSnapshot;
 
     private QuestionPackageRecorder() {}
 
@@ -79,6 +80,7 @@ final class QuestionPackageRecorder {
     // Called under REQUESTS. Clearing at selection time avoids showing the previous paper while loading.
     private static Request select(WebView webView, File source, boolean xml) {
         currentRequest = new Request(webView, source, xml);
+        publishedSnapshot = null;
         CurrentQuestionSet.publish(null);
         InjectedUi.refreshVisiblePanels();
         return currentRequest;
@@ -88,8 +90,17 @@ final class QuestionPackageRecorder {
         synchronized (REQUESTS) {
             if (currentRequest != request) return false;
             CurrentQuestionSet.publish(snapshot);
+            publishedSnapshot = snapshot;
             InjectedUi.refreshVisiblePanels();
             return true;
+        }
+    }
+
+    /** Resolves only the WebView that produced this exact snapshot, never a preloaded candidate. */
+    static WebView fillTarget(CurrentQuestionSet.Snapshot snapshot) {
+        synchronized (REQUESTS) {
+            return currentRequest != null && publishedSnapshot == snapshot
+                    && CurrentQuestionSet.snapshot() == snapshot ? currentRequest.webView.get() : null;
         }
     }
 

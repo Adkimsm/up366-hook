@@ -1,0 +1,8 @@
+{
+  "private": true,
+  "description": "Browser component checks for the common-answer fill adapter",
+  "dependencies": {
+    "jsdom": "26.1.0",
+    "vue": "3.5.13"
+  }
+}

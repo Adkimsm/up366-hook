@@ -4,6 +4,7 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Deque;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -24,11 +25,17 @@ final class FillQueue {
     /** One queued execution: the answers to click plus every request that shares the execution. */
     static final class Round {
         private final Map<String, String> answers;
+        private final CurrentQuestionSet.Snapshot snapshot;
         private final List<Sink> sinks = new ArrayList<>();
 
-        Round(Map<String, String> answers) {
+        Round(Map<String, String> answers, CurrentQuestionSet.Snapshot snapshot) {
             this.answers = answers == null
-                    ? Collections.emptyMap() : Collections.unmodifiableMap(answers);
+                    ? Collections.emptyMap() : Collections.unmodifiableMap(new LinkedHashMap<>(answers));
+            this.snapshot = snapshot;
+        }
+
+        CurrentQuestionSet.Snapshot snapshot() {
+            return snapshot;
         }
 
         Map<String, String> answers() {
@@ -53,10 +60,14 @@ final class FillQueue {
 
     /** Accepts one fill request; never rejects and never drops a sink. */
     void submit(Map<String, String> answers, Sink sink) {
+        submit(answers, null, sink);
+    }
+
+    void submit(Map<String, String> answers, CurrentQuestionSet.Snapshot snapshot, Sink sink) {
         if (sink == null) return;
         Round pending = queued.peekLast();
-        if (pending == null) {
-            pending = new Round(answers);
+        if (pending == null || pending.snapshot() != snapshot) {
+            pending = new Round(answers, snapshot);
             queued.addLast(pending);
         }
         pending.addSink(sink);
