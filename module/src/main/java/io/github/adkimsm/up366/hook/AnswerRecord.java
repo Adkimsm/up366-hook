@@ -17,6 +17,7 @@ import java.util.List;
  */
 final class AnswerRecord {
     static final String SOURCE_LOCAL = "local_question_data";
+    static final String SOURCE_LOCAL_XML = "local_xml_paper";
     static final String SOURCE_BRIDGE = "android_bridge_response";
     static final String SOURCE_DESKTOP = "desktop_reference_only";
 

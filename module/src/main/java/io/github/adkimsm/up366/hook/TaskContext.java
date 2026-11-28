@@ -46,15 +46,26 @@ final class TaskContext {
     }
 
     static void onBridgeResult(WebView webView, String method, Object result) {
+        onBridgeResult(webView, method, result, true);
+    }
+
+    static void onBridgeResult(WebView webView, String method, Object result, boolean log) {
         if (webView == null || result == null) return;
         State state = state(webView);
         boolean changed = update(state, result);
-        if (changed) emit(webView, state, method + "_result");
+        if (changed && log) emit(webView, state, method + "_result");
     }
 
     static String snapshot(WebView webView) {
         State state = STATES.get(webView);
         return state == null ? "" : state.toString();
+    }
+
+    static PackageIdentity xmlPackageIdentity(WebView webView, String fileId) {
+        State state = STATES.get(webView);
+        return new PackageIdentity(Trace.hash("xml:" + fileId),
+                state == null ? "" : LogSink.safe(state.bookId),
+                state == null ? "" : LogSink.safe(state.chapterId), fileId);
     }
 
     private static State state(WebView webView) {

@@ -25,12 +25,19 @@ final class CurrentQuestionSet {
         return current;
     }
 
-    /** Replaces the snapshot with the freshly parsed page; called from the parse worker. */
     static void update(PackageIdentity identity, List<QuestionModel> roots) {
-        current = build(identity, roots);
+        publish(build(identity, roots));
+    }
+
+    static void publish(Snapshot snapshot) {
+        current = snapshot;
     }
 
     static Snapshot build(PackageIdentity identity, List<QuestionModel> roots) {
+        return build(identity, roots, false);
+    }
+
+    static Snapshot build(PackageIdentity identity, List<QuestionModel> roots, boolean readOnly) {
         PackageIdentity safe = identity == null
                 ? new PackageIdentity("", "", "", "") : identity;
         List<Group> groups = new ArrayList<>();
@@ -38,7 +45,7 @@ final class CurrentQuestionSet {
             for (QuestionModel root : roots) addRoot(root, groups);
         }
         return new Snapshot(safe.packageVersion, safe.bookId, safe.chapterId, safe.pageId,
-                System.currentTimeMillis(), groups);
+                System.currentTimeMillis(), groups, readOnly);
     }
 
     private static void addRoot(QuestionModel root, List<Group> groups) {
@@ -75,7 +82,7 @@ final class CurrentQuestionSet {
      */
     static java.util.Map<String, String> answers() {
         java.util.Map<String, String> result = new java.util.LinkedHashMap<>();
-        Snapshot snapshot = current;
+        Snapshot snapshot = snapshotForAutomation();
         if (snapshot == null) return result;
         for (Group group : snapshot.groups) {
             for (Item item : group.items) {
@@ -84,6 +91,11 @@ final class CurrentQuestionSet {
             }
         }
         return result;
+    }
+
+    static Snapshot snapshotForAutomation() {
+        Snapshot snapshot = current;
+        return snapshot == null || snapshot.readOnly ? null : snapshot;
     }
 
     /** Renders the material group headers plus the numbered {@code 题干：选项内容} lines. */
@@ -164,15 +176,17 @@ final class CurrentQuestionSet {
         final String pageId;
         final long builtAt;
         final List<Group> groups;
+        final boolean readOnly;
 
         Snapshot(String packageVersion, String bookId, String chapterId, String pageId,
-                 long builtAt, List<Group> groups) {
+                 long builtAt, List<Group> groups, boolean readOnly) {
             this.packageVersion = packageVersion == null ? "" : packageVersion;
             this.bookId = bookId == null ? "" : bookId;
             this.chapterId = chapterId == null ? "" : chapterId;
             this.pageId = pageId == null ? "" : pageId;
             this.builtAt = builtAt;
             this.groups = Collections.unmodifiableList(new ArrayList<>(groups));
+            this.readOnly = readOnly;
         }
 
         int itemCount() {

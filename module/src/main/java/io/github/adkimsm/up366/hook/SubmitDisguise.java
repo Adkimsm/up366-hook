@@ -170,7 +170,7 @@ final class SubmitDisguise {
     /** Question set without a parsed package: one quiet section per material group. */
     private static List<TimelinePlanner.Section> fallbackSections() {
         List<TimelinePlanner.Section> sections = new ArrayList<>();
-        CurrentQuestionSet.Snapshot snapshot = CurrentQuestionSet.snapshot();
+        CurrentQuestionSet.Snapshot snapshot = CurrentQuestionSet.snapshotForAutomation();
         if (snapshot == null) return sections;
         for (CurrentQuestionSet.Group group : snapshot.groups) {
             List<String> ids = new ArrayList<>();

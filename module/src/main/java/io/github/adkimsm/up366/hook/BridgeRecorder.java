@@ -196,6 +196,13 @@ final class BridgeRecorder {
                     }
                 }
             }
+            if ("readFile".equals(method) && param.args != null && param.args.length > 0) {
+                try {
+                    QuestionPackageRecorder.onPaperRead(webView, param.args[0]);
+                } catch (Exception error) {
+                    LogSink.event("xml_question_schedule_error", "reason", error.getClass().getSimpleName());
+                }
+            }
             if (!Config.enabled(webView.getContext(), Config.BRIDGE)) {
                 rewriteForDisguise(webView, method, param);
                 return;
@@ -204,7 +211,8 @@ final class BridgeRecorder {
             long started = System.currentTimeMillis();
             Call call = new Call(callId, started, webView);
             param.setObjectExtra(EXTRA, call);
-            TaskContext.onBridgeCall(webView, method, param.args);
+            boolean xmlPaperLog = "log".equals(method) && isXmlPaperLog(param.args);
+            if (!xmlPaperLog) TaskContext.onBridgeCall(webView, method, param.args);
             if ("__onResponseJSResult".equals(method)) {
                 String uniqueId = String.valueOf(first(param.args));
                 Pending pending = PENDING.remove(uniqueId);
@@ -214,7 +222,7 @@ final class BridgeRecorder {
             } else {
                 String argsSummary = SubmitFlowRecorder.observes(method)
                         ? "<captured by read-only monitor>" : UploadStatusRecorder.observes(method)
-                        ? "<upload payload omitted>" : isSensitive(method)
+                        ? "<upload payload omitted>" : isSensitive(method) || xmlPaperLog
                         ? "<payload omitted>" : LogSink.redactArgs(param.args);
                 LogSink.event("bridge_call", "call_id", callId, "method", method,
                         "webview_id", webViewId(webView), "args", argsSummary);
@@ -229,7 +237,15 @@ final class BridgeRecorder {
             QuestionSetNameRegistry.capture(method,
                     new Object[]{param.hasThrowable() ? null : param.getResult()});
             Call call = (Call) param.getObjectExtra(EXTRA);
-            if (call == null) return;
+            if (call == null) {
+                if ("getLaunchOptions".equals(method) && !param.hasThrowable()) {
+                    WebView webView = WEBVIEWS.get(param.thisObject);
+                    if (webView != null && Config.enabled(webView.getContext(), Config.QUESTION_METADATA)) {
+                        TaskContext.onBridgeResult(webView, method, param.getResult(), false);
+                    }
+                }
+                return;
+            }
             long elapsed = Math.max(0L, System.currentTimeMillis() - call.started);
             Throwable error = param.hasThrowable() ? param.getThrowable() : null;
             Object result = error == null ? param.getResult() : null;
@@ -255,6 +271,15 @@ final class BridgeRecorder {
             SubmitFlowRecorder.result(call.webView, method, call.callId, elapsed, result, error);
             UploadStatusRecorder.result(method, call.callId, elapsed, result, error);
         }
+    }
+
+    private static boolean isXmlPaperLog(Object[] args) {
+        if (args == null) return false;
+        for (Object arg : args) {
+            String text = String.valueOf(arg);
+            if (text.contains("paperData>>>") || text.contains("answerData>>>")) return true;
+        }
+        return false;
     }
 
     /**

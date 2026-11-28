@@ -117,6 +117,16 @@ final class InjectedUi {
         }
     }
 
+    static void refreshVisiblePanels() {
+        MAIN.post(() -> {
+            synchronized (ATTACHED) {
+                for (Root root : ATTACHED.values()) {
+                    if (root.panel.getVisibility() == View.VISIBLE) root.refresh();
+                }
+            }
+        });
+    }
+
     private static ViewGroup decor(Activity activity) {
         try {
             View decor = activity.getWindow().getDecorView();
@@ -1043,8 +1053,9 @@ final class InjectedUi {
                             QuestionSetNameRegistry.bookName(snapshot.bookId),
                             QuestionSetNameRegistry.lastNavigationTitle());
                     setLines.add("套题：" + (name.length() == 0 ? "（未知套题名）" : name));
-                    setLines.add("第 " + (snapshot.pageId.length() == 0 ? "?" : snapshot.pageId)
-                            + " 页 · " + snapshot.itemCount() + " 题");
+                    String source = snapshot.readOnly ? "通用作答试卷"
+                            : "第 " + (snapshot.pageId.isEmpty() ? "?" : snapshot.pageId) + " 页";
+                    setLines.add(source + " · " + snapshot.itemCount() + " 题");
                     setLines.addAll(CurrentQuestionSet.renderAnswerLines(snapshot));
                 }
                 final String coverageText = "本地答案索引 " + count + " 条（当前套题 "
@@ -1064,6 +1075,7 @@ final class InjectedUi {
                     logText = mode + "\n" + logPath + fallback;
                 }
                 MAIN.post(() -> {
+                    if (snapshot != CurrentQuestionSet.snapshot()) return;
                     status.setText("Hook 就绪，processRole=" + LogSink.processRole());
                     coverage.setText(coverageText);
                     answerLines.clear();
