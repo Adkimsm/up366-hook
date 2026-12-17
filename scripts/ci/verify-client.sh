@@ -29,7 +29,12 @@ check sha256 "${digest%% *}"
 
 tools=$(find "${ANDROID_HOME:?}/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
 certs=$("$tools/apksigner" verify --print-certs "$apk")
-signer=$(sed -n 's/^Signer #[0-9]* certificate SHA-256 digest: //p' <<< "$certs")
+# Build Tools may report one line per signature scheme instead of per signer.
+signer=$(awk '/certificate SHA-256 digest:/ {print $NF}' <<< "$certs" | sort -u)
+if [[ -z $signer ]]; then
+  echo '::error::apksigner did not report a certificate SHA-256 digest' >&2
+  exit 1
+fi
 check signerSha256 "$signer"
 badging=$("$tools/aapt2" dump badging "$apk")
 package=$(grep '^package: ' <<< "$badging")
