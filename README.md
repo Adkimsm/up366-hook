@@ -55,6 +55,16 @@
 
 安装后在 LSPosed 中启用模块，**作用域只勾选 `com.up366.mobile`**。
 
+### 手动构建与客户端校验
+
+在 **Actions → Build module and verify client → Run workflow** 选择分支并运行。
+工作流并行执行两项任务：
+
+- `module`：运行模块测试、构建并验签。`module-<版本>` Artifact 包含独立模块 APK 和 SHA-256 文件，保留 7 天。签名配置见第 6 节。
+- `verify-client`：从官网 CDN 下载 [固定版本](config/up366.json)，校验大小、SHA-256、签名证书、包名和版本后删除原包。校验失败会标记任务失败，不会自动切换版本。该检查不代表真机兼容性测试。
+
+如需更新客户端基线，先核实新版本和签名证书，再更新 `config/up366.json`。官网发布标识与 APK 清单中的 `versionName` 需分别记录。
+
 ---
 
 ## 3. 测试用的题包样本

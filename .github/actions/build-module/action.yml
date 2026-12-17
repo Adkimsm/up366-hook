@@ -1,0 +1,90 @@
+name: Build signed module
+description: Test, assemble and verify the standalone Android module
+inputs:
+  keystore:
+    description: Base64-encoded release keystore
+    required: true
+  store-password:
+    description: Keystore password
+    required: true
+  key-alias:
+    description: Signing key alias
+    required: true
+  key-password:
+    description: Signing key password
+    required: true
+outputs:
+  name:
+    description: Module version name
+    value: ${{ steps.version.outputs.name }}
+  tag:
+    description: LSPosed release tag
+    value: ${{ steps.version.outputs.tag }}
+  asset:
+    description: Signed module APK path
+    value: ${{ steps.version.outputs.asset }}
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-java@v6
+      with:
+        distribution: temurin
+        java-version: '21'
+    - uses: gradle/actions/setup-gradle@v6
+    - uses: actions/setup-node@v6
+      with:
+        node-version: '22'
+
+    - name: Run module tests
+      shell: bash
+      run: |
+        ./gradlew :module:testDebugUnitTest -PskipSampleTests
+        npm ci --prefix module/src/test/js --ignore-scripts --no-audit --no-fund
+        node --test module/src/test/js/common-answer.test.cjs
+
+    - name: Build signed module APK
+      shell: bash
+      env:
+        KEYSTORE_BASE64: ${{ inputs.keystore }}
+        STORE_PASSWORD: ${{ inputs.store-password }}
+        KEY_ALIAS: ${{ inputs.key-alias }}
+        KEY_PASSWORD: ${{ inputs.key-password }}
+      run: |
+        set -euo pipefail
+        : "${KEYSTORE_BASE64:?Missing release keystore}"
+        umask 077
+        test ! -e keystore.properties
+        store=$(mktemp "$RUNNER_TEMP/up366.XXXXXXXX.jks")
+        trap 'rm -f "$store" keystore.properties' EXIT
+        echo "$KEYSTORE_BASE64" | base64 -d > "$store"
+        {
+          echo "storeFile=$store"
+          echo "storePassword=$STORE_PASSWORD"
+          echo "keyAlias=$KEY_ALIAS"
+          echo "keyPassword=$KEY_PASSWORD"
+        } > keystore.properties
+        unset KEYSTORE_BASE64 STORE_PASSWORD KEY_ALIAS KEY_PASSWORD
+        ./gradlew :module:assembleRelease
+
+    - name: Verify signature and read version
+      id: version
+      shell: bash
+      run: |
+        set -euo pipefail
+        dir=module/build/outputs/apk/release
+        tools=$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)
+        "$ANDROID_HOME/build-tools/$tools/apksigner" verify --print-certs "$dir/module-release.apk"
+        code=$(jq -er '.elements[0].versionCode' "$dir/output-metadata.json")
+        name=$(jq -er '.elements[0].versionName' "$dir/output-metadata.json")
+        (cd "$dir" && sha256sum module-release.apk > module-release.apk.sha256)
+        {
+          echo "### 模块 $name ($code)"
+          echo
+          echo "- Commit: \`$GITHUB_SHA\`"
+          echo "- SHA-256: \`$(cut -d ' ' -f1 "$dir/module-release.apk.sha256")\`"
+        } >> "$GITHUB_STEP_SUMMARY"
+        {
+          echo "name=$name"
+          echo "tag=$code-$name"
+          echo "asset=$dir/module-release.apk"
+        } >> "$GITHUB_OUTPUT"

@@ -1,0 +1,44 @@
+name: Build module and verify client
+
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+jobs:
+  verify-client:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Verify pinned official client APK
+        run: bash scripts/ci/verify-client.sh
+
+  module:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/build-module
+        id: build
+        with:
+          keystore: ${{ secrets.KEYSTORE_BASE64 }}
+          store-password: ${{ secrets.KEYSTORE_STORE_PASSWORD }}
+          key-alias: ${{ secrets.KEY_ALIAS }}
+          key-password: ${{ secrets.KEY_PASSWORD }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: module-${{ steps.build.outputs.name }}
+          path: |
+            ${{ steps.build.outputs.asset }}
+            ${{ steps.build.outputs.asset }}.sha256
+          if-no-files-found: error
+          retention-days: 7
