@@ -1,4 +1,4 @@
-name: Build module and verify client
+name: Build integrated client
 
 on: workflow_dispatch
 
@@ -6,39 +6,89 @@ permissions:
   contents: read
 
 jobs:
-  verify-client:
+  integrated:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-java@v6
-        with:
-          distribution: temurin
-          java-version: '21'
-      - name: Verify pinned official client APK
-        run: bash scripts/ci/verify-client.sh
 
-  module:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
       - uses: ./.github/actions/build-module
-        id: build
+        id: module
         with:
           keystore: ${{ secrets.KEYSTORE_BASE64 }}
           store-password: ${{ secrets.KEYSTORE_STORE_PASSWORD }}
           key-alias: ${{ secrets.KEY_ALIAS }}
           key-password: ${{ secrets.KEY_PASSWORD }}
+
+      - name: Download and verify pinned official client
+        run: bash scripts/ci/verify-client.sh --output "$RUNNER_TEMP/up366-client.apk"
+
+      - name: Integrate module into client
+        id: integrate
+        env:
+          MODULE_ASSET: ${{ steps.module.outputs.asset }}
+          MODULE_NAME: ${{ steps.module.outputs.name }}
+        run: |
+          set -euo pipefail
+          client_version=$(jq -er .versionName config/up366.json)
+          base="up366-${client_version}-module-${MODULE_NAME}-npatch"
+          outdir="$RUNNER_TEMP/dist"
+          mkdir -p "$outdir"
+          bash scripts/ci/patch-client.sh \
+            "$RUNNER_TEMP/up366-client.apk" "$MODULE_ASSET" "$outdir/$base.apk"
+          {
+            echo "base=$base"
+            echo "outdir=$outdir"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Verify integrated client
+        env:
+          MODULE_ASSET: ${{ steps.module.outputs.asset }}
+          BASE: ${{ steps.integrate.outputs.base }}
+          OUTDIR: ${{ steps.integrate.outputs.outdir }}
+        run: |
+          bash scripts/ci/verify-integrated.sh \
+            "$RUNNER_TEMP/up366-client.apk" "$MODULE_ASSET" "$OUTDIR/$BASE.apk"
+
+      - name: Write build information
+        env:
+          MODULE_NAME: ${{ steps.module.outputs.name }}
+          BASE: ${{ steps.integrate.outputs.base }}
+          OUTDIR: ${{ steps.integrate.outputs.outdir }}
+        run: |
+          set -euo pipefail
+          module_code=$(jq -er '.elements[0].versionCode' module/build/outputs/apk/release/output-metadata.json)
+          apk_sha256=$(cut -d ' ' -f1 "$OUTDIR/$BASE.apk.sha256")
+          jq -n \
+            --arg moduleName "$MODULE_NAME" \
+            --argjson moduleCode "$module_code" \
+            --arg moduleCommit "$GITHUB_SHA" \
+            --arg file "$BASE.apk" \
+            --arg sha256 "$apk_sha256" \
+            --slurpfile client config/up366.json \
+            --slurpfile npatch config/npatch.json \
+            '{
+              module: {
+                versionName: $moduleName,
+                versionCode: $moduleCode,
+                commit: $moduleCommit
+              },
+              client: $client[0],
+              npatch: $npatch[0],
+              apk: {
+                file: $file,
+                sha256: $sha256
+              }
+            }' > "$OUTDIR/build-info.json"
+
       - uses: actions/upload-artifact@v7
         with:
-          name: module-${{ steps.build.outputs.name }}
+          name: ${{ steps.integrate.outputs.base }}
           path: |
-            ${{ steps.build.outputs.asset }}
-            ${{ steps.build.outputs.asset }}.sha256
+            ${{ steps.integrate.outputs.outdir }}/*.apk
+            ${{ steps.integrate.outputs.outdir }}/*.sha256
+            ${{ steps.integrate.outputs.outdir }}/build-info.json
           if-no-files-found: error
           retention-days: 7

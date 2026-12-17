@@ -13,11 +13,45 @@ check() {
 }
 
 # A local file can be supplied for offline verification. Only remove our own download.
-if [[ $# == 1 ]]; then
-  apk=$1
-else
-  apk=$(mktemp --suffix=.apk)
-  trap 'rm -f "$apk"' EXIT
+usage() {
+  echo "Usage: $0 [--output FILE] [APK]" >&2
+  exit 2
+}
+
+apk=
+created=0
+keep=0
+cleanup() {
+  if [[ $created == 1 && $keep == 0 && -n $apk ]]; then
+    rm -f "$apk"
+  fi
+}
+trap cleanup EXIT
+
+case $# in
+  0)
+    apk=$(mktemp --suffix=.apk)
+    created=1
+    ;;
+  1)
+    if [[ $1 == --output ]]; then usage; fi
+    apk=$1
+    ;;
+  2)
+    if [[ $1 != --output ]]; then usage; fi
+    apk=$2
+    if [[ -e $apk ]]; then
+      echo "::error::Refusing to overwrite $apk" >&2
+      exit 1
+    fi
+    created=1
+    ;;
+  *)
+    usage
+    ;;
+esac
+
+if [[ $created == 1 ]]; then
   url=$(field url)
   curl --fail --silent --show-error --proto '=https' --connect-timeout 20 \
     --retry 2 --max-time 480 --output "$apk" "$url"
@@ -42,6 +76,8 @@ for key in name versionName versionCode; do
   value=$(sed -n "s/.* $key='\([^']*\)'.*/\1/p" <<< "$package")
   check "${key/#name/package}" "$value"
 done
+
+keep=1
 
 {
   echo "### 官方客户端校验通过：$(field release)"

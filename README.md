@@ -4,7 +4,8 @@
 （桥调用、WebView 页面、网络、题包解析、答案索引），并通过注入到目标进程的只读面板查看结果。
 在只读能力之上，模块还提供默认关闭的可选自动化（一键填答、听力快进并交卷、速度档位）。
 
-> 仅供学习与研究使用，严禁商用。本项目不修改、不重分发天学网 APK。
+> 仅供学习与研究使用，严禁商用。本仓库不包含、不分发天学网 APK；集成版客户端由使用者通过
+> GitHub Actions 按需生成，生成产物仅保存在其 Actions Artifact 中。
 
 ---
 
@@ -55,15 +56,36 @@
 
 安装后在 LSPosed 中启用模块，**作用域只勾选 `com.up366.mobile`**。
 
-### 手动构建与客户端校验
+### 手动构建集成客户端
 
-在 **Actions → Build module and verify client → Run workflow** 选择分支并运行。
-工作流并行执行两项任务：
+在 **Actions → Build integrated client → Run workflow** 选择分支并运行。工作流会在一次任务中：
 
-- `module`：运行模块测试、构建并验签。`module-<版本>` Artifact 包含独立模块 APK 和 SHA-256 文件，保留 7 天。签名配置见第 6 节。
-- `verify-client`：从官网 CDN 下载 [固定版本](config/up366.json)，校验大小、SHA-256、签名证书、包名和版本后删除原包。校验失败会标记任务失败，不会自动切换版本。该检查不代表真机兼容性测试。
+1. 运行模块测试，编译、签名并验证本次分支的模块；
+2. 从官网 CDN 下载 [固定版本客户端](config/up366.json)，校验大小、SHA-256、签名证书、包名和版本；
+3. 使用 [固定版本 NPatch CLI](config/npatch.json) 将模块内置到客户端：集成模式、NPatch 默认签名、High 签名校验，保持包名 / 应用名称 / 版本号 / targetSdk 不变；
+4. 校验集成 APK 的签名、NPatch 配置、嵌入模块哈希和嵌入原包哈希；
+5. 删除临时原包和中间文件，只上传集成产物。
 
-如需更新客户端基线，先核实新版本和签名证书，再更新 `config/up366.json`。官网发布标识与 APK 清单中的 `versionName` 需分别记录。
+Artifact 包含：
+
+```text
+up366-<客户端版本>-module-<模块版本>-npatch.apk
+up366-<客户端版本>-module-<模块版本>-npatch.apk.sha256
+build-info.json
+```
+
+`build-info.json` 记录模块提交、模块版本、客户端和 NPatch 的固定配置。Artifact 保留 7 天。
+
+集成版的使用限制：
+
+- 签名已变为 NPatch 默认证书，**不能覆盖安装官方客户端**，必须先卸载官方版；卸载会清除应用数据。
+- 之后不能直接接收官方渠道的覆盖更新，客户端版本需通过更新 `config/up366.json` 后重新构建。
+- NPatch `1.1.0` 会把集成版 `minSdk` 提升到 28，因此仅支持 Android 9 及以上。
+- NPatch 默认证书是公开的，只适合个人 sideload；如需分发，应改用自建证书。
+- 输出框架日志保持 NPatch CLI 的默认开启状态（`1.1.0` 没有关闭参数）。
+- CI 只校验包结构、签名、配置和嵌入内容，不代表真机运行验证。工作流仍使用第 6 节的发布签名 Secrets 来签名独立模块。
+
+独立模块 APK 继续由 Release 工作流生成。如需更新客户端基线，先核实新版本和签名证书，再更新 `config/up366.json`；更新 NPatch 时同步更新 `config/npatch.json` 的版本、下载地址、JAR SHA-256 和签名证书 SHA-256。
 
 ---
 
@@ -98,6 +120,8 @@ node --test module/src/test/js/common-answer.test.cjs
 ---
 
 ## 4. 使用
+
+如使用集成版客户端，则无需单独安装模块或启用 LSPosed；卸载官方客户端后直接安装集成 APK 即可，以下功能说明同样适用。
 
 1. 安装 `module-debug.apk`，LSPosed 中启用并只勾选 `com.up366.mobile`。
 2. 打开天学网，DecorView 上会出现悬浮「答」按钮（可拖动、位置持久化）；点按展开面板：顶部是常驻热操作行
