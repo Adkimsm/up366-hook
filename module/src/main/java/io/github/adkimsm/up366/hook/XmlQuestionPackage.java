@@ -1,5 +1,6 @@
 package io.github.adkimsm.up366.hook;
 
+import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 import org.w3c.dom.Document;
@@ -10,16 +11,16 @@ import org.xml.sax.helpers.DefaultHandler;
 
 import java.io.File;
 import java.io.IOException;
-import java.io.InputStreamReader;
-import java.io.Reader;
 import java.io.StringReader;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 import javax.xml.parsers.DocumentBuilder;
@@ -27,11 +28,18 @@ import javax.xml.parsers.DocumentBuilderFactory;
 
 /** Reads the loose XML files used by the common-answer page. */
 final class XmlQuestionPackage {
+    static final int TYPE_SINGLE_CHOICE = 1;
+    static final int TYPE_MULTI_CHOICE = 2;
+    static final int TYPE_JUDGE = 3;
+    static final int TYPE_FILL_BLANK = 4;
+    static final int TYPE_LINE_MATCH = 6;
+
     private static final String PAPER = "paper.xml";
     private static final String PAPER_ENC = "paper.xml.u3enc";
     private static final String ANSWERS = "correctAnswer.xml";
     private static final String ANSWERS_ENC = "correctAnswer.xml.u3enc";
     private static final Pattern FILE_ID = Pattern.compile("[0-9]{1,32}");
+    private static final Pattern LINE_MATCH_PAIR = Pattern.compile("^\\d+-(\\d+)$");
     private static final int MAX_XML_SIZE = 4 * 1024 * 1024;
     private static final int MAX_ELEMENTS = 5000;
 
@@ -72,14 +80,19 @@ final class XmlQuestionPackage {
         File answers = resolveXmlFile(directory, ANSWERS, ANSWERS_ENC);
         Map<String, Element> elements = elements(readXml(paper));
         Map<String, Element> answerElements = elements(readXml(answers));
-        Map<String, List<QuestionModel>> children = new LinkedHashMap<>();
+        Map<String, List<QuestionModel>> materialChildren = new LinkedHashMap<>();
+        Map<String, List<QuestionModel>> sectionChildren = new LinkedHashMap<>();
         for (Map.Entry<String, Element> entry : elements.entrySet()) {
-            if ("1".equals(entry.getValue().getAttribute("type"))) {
-                children.put(entry.getKey(), new ArrayList<>());
+            String elementType = entry.getValue().getAttribute("type");
+            if ("1".equals(elementType)) {
+                materialChildren.put(entry.getKey(), new ArrayList<>());
+            } else if ("2".equals(elementType)) {
+                sectionChildren.put(entry.getKey(), new ArrayList<>());
             }
         }
 
         Map<String, QuestionModel> leaves = new LinkedHashMap<>();
+        Set<String> groupedLeafIds = new HashSet<>();
         List<AnswerRecord> records = new ArrayList<>();
         AnswerCoverageReport report = new AnswerCoverageReport();
         long observedAt = System.currentTimeMillis();
@@ -88,47 +101,247 @@ final class XmlQuestionPackage {
             if (!"3".equals(element.getAttribute("type"))) continue;
             String id = entry.getKey();
             String parent = text(element, "ref_question_id").trim();
-            List<QuestionModel> group = children.get(parent);
+            String sectionId = text(element, "ref_section_id").trim();
+            List<QuestionModel> materialGroup = materialChildren.get(parent);
+            List<QuestionModel> sectionGroup = materialGroup == null ? sectionChildren.get(sectionId) : null;
             int type = number(element, "question_type");
-            List<QuestionModel.OptionModel> options = options(element);
+            List<QuestionModel.OptionModel> options = (type == TYPE_SINGLE_CHOICE || type == TYPE_MULTI_CHOICE)
+                    ? options(element) : Collections.emptyList();
             Element answerElement = answerElements.get(id);
-            String answer = text(answerElement, "answers").trim();
-            String missing = "";
-            if (type != 1) missing = "unsupported_xml_question_type";
-            else if (child(answerElement, "answers") == null) missing = "answer_field_absent";
-            else if (answer.isEmpty()) missing = "answer_field_empty";
-            else if (!isOption(options, answer)) missing = "answer_option_unmatched";
-            if (!missing.isEmpty()) answer = "";
+            ParsedAnswer parsed = parseAnswer(type, options, answerElement);
             QuestionModel question = new QuestionModel(id, type, number(element, "qlib_qst_type"), id,
-                    text(element, "question_text"), answer, options.size(), options,
+                    text(element, "question_text"), parsed.answer, options.size(), options,
                     Collections.emptyList(), Collections.emptyList(), paper.getPath(),
-                    group == null ? "" : parent);
+                    materialGroup == null ? "" : parent);
             leaves.put(id, question);
-            if (group != null) group.add(question);
+            if (materialGroup != null) {
+                materialGroup.add(question);
+                groupedLeafIds.add(id);
+            } else if (sectionGroup != null) {
+                sectionGroup.add(question);
+                groupedLeafIds.add(id);
+            }
             AnswerRecord record = new AnswerRecord(identity.packageVersion, identity.bookId,
-                    identity.chapterId, identity.pageId, id, question.parentQuestionId, type, answer,
-                    type == 1 ? AnswerRecord.FORMAT_SINGLE_CHOICE : AnswerRecord.FORMAT_UNKNOWN,
-                    AnswerRecord.SOURCE_LOCAL_XML, ANSWERS,
-                    answer.isEmpty() ? AnswerRecord.CONFIDENCE_UNKNOWN : AnswerRecord.CONFIDENCE_CONFIRMED,
-                    missing, observedAt);
+                    identity.chapterId, identity.pageId, id, question.parentQuestionId, type, parsed.answer,
+                    parsed.format, AnswerRecord.SOURCE_LOCAL_XML, ANSWERS,
+                    parsed.answer.isEmpty() ? AnswerRecord.CONFIDENCE_UNKNOWN : AnswerRecord.CONFIDENCE_CONFIRMED,
+                    parsed.missing, observedAt);
             records.add(record);
             report.record(record);
-            if (type != 1) report.unsupportedFormats++;
+            if (parsed.unsupported) report.unsupportedFormats++;
         }
 
         List<QuestionModel> roots = new ArrayList<>();
         for (Map.Entry<String, Element> entry : elements.entrySet()) {
             String id = entry.getKey();
-            List<QuestionModel> group = children.get(id);
-            if (group != null && !group.isEmpty()) {
+            List<QuestionModel> materialGroup = materialChildren.get(id);
+            if (materialGroup != null && !materialGroup.isEmpty()) {
                 roots.add(new QuestionModel(id, 99, number(entry.getValue(), "qlib_qst_type"), id,
                         text(entry.getValue(), "element_text"), "", 0, Collections.emptyList(),
-                        Collections.emptyList(), group, paper.getPath(), ""));
+                        Collections.emptyList(), materialGroup, paper.getPath(), ""));
+                continue;
+            }
+            List<QuestionModel> sectionGroup = sectionChildren.get(id);
+            if (sectionGroup != null && !sectionGroup.isEmpty()) {
+                roots.add(new QuestionModel(id, 99, -1, id,
+                        text(entry.getValue(), "section_text"), "", 0, Collections.emptyList(),
+                        Collections.emptyList(), sectionGroup, paper.getPath(), ""));
+                continue;
             }
             QuestionModel leaf = leaves.get(id);
-            if (leaf != null && leaf.parentQuestionId.isEmpty()) roots.add(leaf);
+            if (leaf != null && !groupedLeafIds.contains(id)) roots.add(leaf);
         }
         return new Result(roots, records, report);
+    }
+
+    private static ParsedAnswer parseAnswer(int type, List<QuestionModel.OptionModel> options,
+                                            Element answerElement) throws JSONException {
+        Element answersNode = child(answerElement, "answers");
+        if (type == TYPE_SINGLE_CHOICE) {
+            if (answersNode == null) {
+                return ParsedAnswer.missing(AnswerRecord.FORMAT_SINGLE_CHOICE, "answer_field_absent", false);
+            }
+            String raw = answersNode.getTextContent().trim();
+            if (raw.isEmpty()) {
+                return ParsedAnswer.missing(AnswerRecord.FORMAT_SINGLE_CHOICE, "answer_field_empty", false);
+            }
+            String matched = matchOption(options, raw);
+            if (matched == null) {
+                return ParsedAnswer.missing(AnswerRecord.FORMAT_SINGLE_CHOICE, "answer_option_unmatched", false);
+            }
+            return ParsedAnswer.ok(matched, AnswerRecord.FORMAT_SINGLE_CHOICE);
+        }
+        if (type == TYPE_MULTI_CHOICE) {
+            if (answersNode == null) {
+                return ParsedAnswer.missing(AnswerRecord.FORMAT_MULTI_CHOICE, "answer_field_absent", false);
+            }
+            List<String> tokens = extractMultiChoiceTokens(answersNode, options);
+            if (tokens.isEmpty()) {
+                return ParsedAnswer.missing(AnswerRecord.FORMAT_MULTI_CHOICE, "answer_field_empty", false);
+            }
+            List<String> matched = new ArrayList<>();
+            for (String token : tokens) {
+                String optionId = matchOption(options, token);
+                if (optionId == null) {
+                    return ParsedAnswer.missing(AnswerRecord.FORMAT_MULTI_CHOICE, "answer_option_unmatched", false);
+                }
+                if (!matched.contains(optionId)) matched.add(optionId);
+            }
+            return ParsedAnswer.ok(join(matched, ","), AnswerRecord.FORMAT_MULTI_CHOICE);
+        }
+        if (type == TYPE_JUDGE) {
+            if (answersNode == null) {
+                return ParsedAnswer.missing(AnswerRecord.FORMAT_SINGLE_CHOICE, "answer_field_absent", false);
+            }
+            String raw = answersNode.getTextContent().trim().toUpperCase(Locale.US);
+            if (raw.isEmpty()) {
+                return ParsedAnswer.missing(AnswerRecord.FORMAT_SINGLE_CHOICE, "answer_field_empty", false);
+            }
+            if (!"T".equals(raw) && !"F".equals(raw)) {
+                return ParsedAnswer.missing(AnswerRecord.FORMAT_SINGLE_CHOICE, "answer_option_unmatched", false);
+            }
+            return ParsedAnswer.ok(raw, AnswerRecord.FORMAT_SINGLE_CHOICE);
+        }
+        if (type == TYPE_FILL_BLANK) {
+            if (answersNode == null) {
+                return ParsedAnswer.missing(AnswerRecord.FORMAT_FILL_BLANK, "answer_field_absent", false);
+            }
+            String encoded = extractStructuredOrPlainAnswer(answersNode, false);
+            if (encoded.isEmpty()) {
+                return ParsedAnswer.missing(AnswerRecord.FORMAT_FILL_BLANK, "answer_field_empty", false);
+            }
+            return ParsedAnswer.ok(encoded, AnswerRecord.FORMAT_FILL_BLANK);
+        }
+        if (answersNode != null) {
+            String encoded = extractStructuredOrPlainAnswer(answersNode, type == TYPE_LINE_MATCH);
+            if (!encoded.isEmpty()) {
+                return ParsedAnswer.ok(encoded, AnswerRecord.FORMAT_FILL_BLANK);
+            }
+        }
+        return ParsedAnswer.missing(AnswerRecord.FORMAT_UNKNOWN, "unsupported_xml_question_type", true);
+    }
+
+    private static List<String> extractMultiChoiceTokens(Element answersNode,
+                                                         List<QuestionModel.OptionModel> options) {
+        List<AnswerEntry> children = childAnswers(answersNode, false);
+        List<String> tokens = new ArrayList<>();
+        if (!children.isEmpty()) {
+            for (AnswerEntry entry : children) {
+                String value = entry.content.isEmpty() ? entry.optionId : entry.content;
+                if (!value.isEmpty()) tokens.add(value);
+            }
+            return tokens;
+        }
+        String raw = answersNode.getTextContent().trim();
+        if (raw.isEmpty()) return tokens;
+        if (raw.indexOf(',') >= 0 || raw.indexOf(';') >= 0 || raw.indexOf(' ') >= 0) {
+            for (String part : raw.split("[,;\\s]+")) {
+                if (!part.isEmpty()) tokens.add(part);
+            }
+            return tokens;
+        }
+        if (matchOption(options, raw) != null) {
+            tokens.add(raw);
+            return tokens;
+        }
+        for (int i = 0; i < raw.length(); i++) {
+            char ch = raw.charAt(i);
+            if (!Character.isWhitespace(ch)) tokens.add(String.valueOf(ch));
+        }
+        return tokens;
+    }
+
+    private static String extractStructuredOrPlainAnswer(Element answersNode, boolean lineMatch)
+            throws JSONException {
+        List<AnswerEntry> children = childAnswers(answersNode, lineMatch);
+        if (!children.isEmpty()) {
+            List<AnswerEntry> usable = new ArrayList<>();
+            for (AnswerEntry entry : children) {
+                String value = entry.content.isEmpty() ? entry.optionId : entry.content;
+                if (!value.isEmpty()) usable.add(new AnswerEntry(entry.id, entry.optionId, value));
+            }
+            if (usable.isEmpty()) return "";
+            if (usable.size() == 1 && (usable.get(0).id.isEmpty() || "1".equals(usable.get(0).id))) {
+                return usable.get(0).content;
+            }
+            JSONArray array = new JSONArray();
+            for (int i = 0; i < usable.size(); i++) {
+                AnswerEntry entry = usable.get(i);
+                JSONObject item = new JSONObject();
+                item.put("id", entry.id.isEmpty() ? Integer.toString(i + 1) : entry.id);
+                item.put("answer", entry.content);
+                array.put(item);
+            }
+            return array.toString();
+        }
+        return answersNode.getTextContent().trim();
+    }
+
+    private static List<AnswerEntry> childAnswers(Element answersNode, boolean lineMatch) {
+        List<AnswerEntry> entries = new ArrayList<>();
+        for (Node node = answersNode.getFirstChild(); node != null; node = node.getNextSibling()) {
+            if (!(node instanceof Element) || !"answer".equals(node.getNodeName())) continue;
+            Element element = (Element) node;
+            if (lineMatch && "2".equals(element.getAttribute("flag"))) continue;
+            String content = element.getTextContent().trim();
+            if (lineMatch) {
+                java.util.regex.Matcher matcher = LINE_MATCH_PAIR.matcher(content);
+                if (matcher.matches()) content = matcher.group(1);
+            }
+            entries.add(new AnswerEntry(element.getAttribute("id").trim(),
+                    element.getAttribute("optionid").trim(), content));
+        }
+        return entries;
+    }
+
+    private static String matchOption(List<QuestionModel.OptionModel> options, String answer) {
+        for (QuestionModel.OptionModel option : options) {
+            if (option.id.equalsIgnoreCase(answer)) return option.id;
+        }
+        return null;
+    }
+
+    private static String join(List<String> values, String separator) {
+        StringBuilder builder = new StringBuilder();
+        for (String value : values) {
+            if (builder.length() > 0) builder.append(separator);
+            builder.append(value);
+        }
+        return builder.toString();
+    }
+
+    private static final class AnswerEntry {
+        final String id;
+        final String optionId;
+        final String content;
+
+        AnswerEntry(String id, String optionId, String content) {
+            this.id = id;
+            this.optionId = optionId;
+            this.content = content;
+        }
+    }
+
+    private static final class ParsedAnswer {
+        final String answer;
+        final String format;
+        final String missing;
+        final boolean unsupported;
+
+        private ParsedAnswer(String answer, String format, String missing, boolean unsupported) {
+            this.answer = answer;
+            this.format = format;
+            this.missing = missing;
+            this.unsupported = unsupported;
+        }
+
+        static ParsedAnswer ok(String answer, String format) {
+            return new ParsedAnswer(answer, format, "", false);
+        }
+
+        static ParsedAnswer missing(String format, String missing, boolean unsupported) {
+            return new ParsedAnswer("", format, missing, unsupported);
+        }
     }
 
     private static File resolveXmlFile(File directory, String plainName, String encName) {
@@ -203,13 +416,6 @@ final class XmlQuestionPackage {
             if (!id.isEmpty()) options.add(new QuestionModel.OptionModel(id, option.getTextContent()));
         }
         return options;
-    }
-
-    private static boolean isOption(List<QuestionModel.OptionModel> options, String answer) {
-        for (QuestionModel.OptionModel option : options) {
-            if (option.id.equalsIgnoreCase(answer)) return true;
-        }
-        return false;
     }
 
     static final class Result {

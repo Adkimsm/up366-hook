@@ -1,5 +1,8 @@
 package io.github.adkimsm.up366.hook;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
+
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -16,6 +19,8 @@ import java.util.regex.Pattern;
  */
 final class CurrentQuestionSet {
     private static final Pattern TAG = Pattern.compile("<[^>]*>");
+    private static final Pattern BLANK_PLACEHOLDER = Pattern.compile("\\{\\{\\d+\\}\\}");
+    private static final Pattern BLANK_BEFORE_WORD = Pattern.compile("___([A-Za-z0-9\\u4e00-\\u9fa5])");
 
     private static volatile Snapshot current;
 
@@ -67,12 +72,16 @@ final class CurrentQuestionSet {
             for (QuestionModel child : question.children) collectLeaves(child, out);
             return;
         }
-        if (!question.options.isEmpty() || question.answerText.length() > 0) out.add(toItem(question));
+        if (!question.options.isEmpty() || question.answerText.length() > 0
+                || question.questionType == XmlQuestionPackage.TYPE_FILL_BLANK
+                || question.questionType == XmlQuestionPackage.TYPE_JUDGE) {
+            out.add(toItem(question));
+        }
         for (QuestionModel child : question.children) collectLeaves(child, out);
     }
 
     private static Item toItem(QuestionModel question) {
-        return new Item(question.questionId, question.elementId,
+        return new Item(question.questionId, question.elementId, question.questionType,
                 question.questionText, question.answerText, question.options);
     }
 
@@ -140,8 +149,40 @@ final class CurrentQuestionSet {
             if (resolved && !contents.isEmpty()) return join(contents, "、");
             return value;
         }
+        String structured = formatStructuredBlank(value);
+        if (structured != null) return structured;
+        if (item.questionType == XmlQuestionPackage.TYPE_FILL_BLANK
+                || item.questionType == XmlQuestionPackage.TYPE_JUDGE
+                || (item.questionType > 0 && item.questionType != XmlQuestionPackage.TYPE_SINGLE_CHOICE
+                && item.questionType != XmlQuestionPackage.TYPE_MULTI_CHOICE)) {
+            return value;
+        }
         if (value.indexOf(',') >= 0) return value.replace(",", " -> ");
         return AnswerFormatter.mask(value);
+    }
+
+    private static String formatStructuredBlank(String value) {
+        if (value == null || value.length() < 2 || value.charAt(0) != '[') return null;
+        try {
+            JSONArray array = new JSONArray(value);
+            if (array.length() == 0) return null;
+            List<String> parts = new ArrayList<>();
+            for (int i = 0; i < array.length(); i++) {
+                JSONObject obj = array.optJSONObject(i);
+                if (obj == null || !obj.has("answer")) return null;
+                String answer = obj.optString("answer", "").trim();
+                if (answer.isEmpty()) continue;
+                String id = obj.optString("id", "").trim();
+                if (array.length() == 1 && (id.isEmpty() || "1".equals(id))) {
+                    parts.add(answer);
+                } else {
+                    parts.add("(" + (id.isEmpty() ? Integer.toString(i + 1) : id) + ") " + answer);
+                }
+            }
+            return parts.isEmpty() ? null : join(parts, "；");
+        } catch (Throwable ignored) {
+            return null;
+        }
     }
 
     private static String lookup(List<QuestionModel.OptionModel> options, String id) {
@@ -159,6 +200,8 @@ final class CurrentQuestionSet {
                 .replace("&quot;", "\"").replace("&#39;", "'")
                 .replace("&ldquo;", "“").replace("&rdquo;", "”")
                 .replace("&mdash;", "—").replace("&middot;", "·");
+        value = BLANK_PLACEHOLDER.matcher(value).replaceAll("___");
+        value = BLANK_BEFORE_WORD.matcher(value).replaceAll("___ $1");
         return value.replaceAll("\\s+", " ").trim();
     }
 
@@ -217,14 +260,21 @@ final class CurrentQuestionSet {
     static final class Item {
         final String questionId;
         final String elementId;
+        final int questionType;
         final String questionText;
         final String answerValue;
         final List<QuestionModel.OptionModel> options;
 
         Item(String questionId, String elementId, String questionText, String answerValue,
              List<QuestionModel.OptionModel> options) {
+            this(questionId, elementId, -1, questionText, answerValue, options);
+        }
+
+        Item(String questionId, String elementId, int questionType, String questionText,
+             String answerValue, List<QuestionModel.OptionModel> options) {
             this.questionId = questionId == null ? "" : questionId;
             this.elementId = elementId == null ? "" : elementId;
+            this.questionType = questionType;
             this.questionText = questionText == null ? "" : questionText;
             this.answerValue = answerValue == null ? "" : answerValue;
             this.options = Collections.unmodifiableList(new ArrayList<>(options));

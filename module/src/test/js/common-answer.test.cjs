@@ -10,6 +10,7 @@ for (const key of ['window', 'document', 'Element', 'SVGElement', 'Node']) globa
 const vue = require('vue');
 const { createApp, defineComponent, h, reactive, nextTick } = vue;
 const script = fs.readFileSync(path.resolve(__dirname, '../../../build/generated-test-scripts/common-fill.js'), 'utf8');
+const mixedScript = fs.readFileSync(path.resolve(__dirname, '../../../build/generated-test-scripts/common-fill-mixed.js'), 'utf8');
 
 let clicks = 0;
 const states = { DEFAULT: 0, CHECKED: 1, WRONG: 2, CORRECTED: 3, UNCHECKED_CORRECTED: 4 };
@@ -134,6 +135,87 @@ test('a different paper with unrelated question IDs is not modified', () => {
   assert.equal(f.fill().error, 'common_answer_state_unavailable');
   assert.equal(f.record.other.answers, '');
   f.app.unmount();
+});
+
+test('fills fill-blank (single, slash alternatives, multi-blank), multi-choice, and judge questions', () => {
+  document.body.innerHTML = '<div id="app"></div>';
+  const FillBlank = defineComponent({
+    name: 'FillBlank', __name: 'FillBlank', props: ['questionObj', 'userStatus', 'resultData'],
+    setup: () => () => h('div', { class: 'fill-blank' })
+  });
+  const questions = reactive({
+    f1: { question_id: 'f1', question_type: 4, question_text: '{{1}} n. 传统', options: [{ id: '1', content: '' }] },
+    f2: { question_id: 'f2', question_type: 4, question_text: '{{1}} n. 举止', options: [{ id: '1', content: '' }] },
+    f3: { question_id: 'f3', question_type: 4, question_text: '{{1}} and {{2}}', options: [{ id: '1', content: '' }, { id: '2', content: '' }] },
+    m1: { question_id: 'm1', question_type: 2, question_text: 'Pick two', options: [{ id: 'A', content: 'Alpha' }, { id: 'B', content: 'Bravo' }, { id: 'C', content: 'Charlie' }] },
+    j1: { question_id: 'j1', question_type: 3, question_text: 'True or false?' }
+  });
+  const record = reactive({
+    f1: { questionId: 'f1', questionType: 4, answers: [{ id: 1, answer: '', timestamp: 0 }] },
+    f2: { questionId: 'f2', questionType: 4, answers: [{ id: 1, answer: '', timestamp: 0 }] },
+    f3: { questionId: 'f3', questionType: 4, answers: [{ id: 1, answer: '', timestamp: 0 }, { id: 2, answer: '', timestamp: 0 }] },
+    m1: { questionId: 'm1', questionType: 2, answers: [] },
+    j1: { questionId: 'j1', questionType: 3, answers: '', timestamp: 0 }
+  });
+  const view = defineComponent({
+    props: ['questionMap', 'userStatusRecord', 'isSubmit'], emits: ['update-user-status'],
+    setup: (p) => () => h('div', [h(FillBlank, {
+      questionObj: questions.f1, userStatus: record.f1, resultData: { result: -1 }
+    })])
+  });
+  const app = createApp({ render: () => h(view, {
+    questionMap: new Map(Object.entries(questions)), userStatusRecord: record, isSubmit: false,
+    onUpdateUserStatus: (status, id) => { record[id] = status; }
+  }) });
+  app.mount('#app');
+
+  const first = JSON.parse(dom.window.eval(mixedScript));
+  assert.equal(first.filled, 5);
+  assert.equal(first.verified, 5);
+  assert.equal(first.updated, 5);
+  assert.equal(first.failed, 0);
+  assert.equal(record.f1.answers[0].answer, 'tradition');
+  assert.equal(record.f2.answers[0].answer, 'behavior');
+  assert.equal(record.f3.answers[0].answer, 'first');
+  assert.equal(record.f3.answers[1].answer, 'second');
+  assert.deepEqual(Array.from(record.m1.answers, x => x.answer), ['A', 'C']);
+  assert.equal(record.j1.answers, 'T');
+
+  const second = JSON.parse(dom.window.eval(mixedScript));
+  assert.equal(second.verified, 5);
+  assert.equal(second.updated, 0);
+  app.unmount();
+});
+
+test('blocks already-graded fill-blank questions', () => {
+  document.body.innerHTML = '<div id="app"></div>';
+  const FillBlank = defineComponent({
+    name: 'FillBlank', __name: 'FillBlank', props: ['questionObj', 'userStatus', 'resultData'],
+    setup: () => () => h('div', { class: 'fill-blank' })
+  });
+  const questions = reactive({
+    f1: { question_id: 'f1', question_type: 4, question_text: '{{1}}', options: [{ id: '1', content: '' }] }
+  });
+  const record = reactive({
+    f1: { questionId: 'f1', questionType: 4, answers: [{ id: 1, answer: '', timestamp: 0 }] }
+  });
+  const view = defineComponent({
+    props: ['questionMap', 'userStatusRecord', 'resultDataRecord', 'isSubmit'], emits: ['update-user-status'],
+    setup: () => () => h('div', [h(FillBlank, {
+      questionObj: questions.f1, userStatus: record.f1, resultData: { result: 1 }
+    })])
+  });
+  const app = createApp({ render: () => h(view, {
+    questionMap: new Map(Object.entries(questions)), userStatusRecord: record,
+    resultDataRecord: { f1: { result: 1 } }, isSubmit: false,
+    onUpdateUserStatus: (status, id) => { record[id] = status; }
+  }) });
+  app.mount('#app');
+
+  const result = JSON.parse(dom.window.eval(mixedScript));
+  assert.equal(result.blocked, 1);
+  assert.equal(record.f1.answers[0].answer, '');
+  app.unmount();
 });
 
 test('fills all 20 questions from the local XML sample', { skip: !process.env.UP366_COMMON_SCRIPTS }, () => {

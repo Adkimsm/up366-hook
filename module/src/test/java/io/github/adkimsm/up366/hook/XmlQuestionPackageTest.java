@@ -1,5 +1,6 @@
 package io.github.adkimsm.up366.hook;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.Rule;
 import org.junit.Test;
@@ -99,6 +100,97 @@ public final class XmlQuestionPackageTest {
         XmlQuestionPackage.Result result = XmlQuestionPackage.parse(directory, IDENTITY);
         assertEquals(1, result.report.answersPresent);
         assertEquals("B", result.records.get(0).answerValue);
+    }
+
+    @Test
+    public void parsesFillBlankWithSectionGroupingAndAlternatives() throws Exception {
+        File directory = temp.newFolder().getCanonicalFile();
+        write(directory, "paper.xml", "<elements>"
+                + "<element type='0' id='1'><element_caption>新建试卷</element_caption></element>"
+                + "<element type='2' id='sec1'><section_text>中英检测。</section_text></element>"
+                + "<element type='3' id='f1'><question_text>{{1}}&amp;nbsp;n. 传统</question_text>"
+                + "<options><option id='1' len='14' interfere='0' score='1' /></options>"
+                + "<question_type>4</question_type><ref_section_id>sec1</ref_section_id>"
+                + "<qlib_qst_type>666</qlib_qst_type><ref_question_id>f1</ref_question_id></element>"
+                + "<element type='3' id='f2'><question_text>{{1}}n. 举止，行为</question_text>"
+                + "<options><option id='1' len='18' interfere='0' score='1' /></options>"
+                + "<question_type>4</question_type><ref_section_id>sec1</ref_section_id>"
+                + "<qlib_qst_type>666</qlib_qst_type><ref_question_id>f2</ref_question_id></element>"
+                + "<element type='2' id='sec2'><section_text>语境填词。</section_text></element>"
+                + "<element type='3' id='f3'><question_text>Fill {{1}} and {{2}}.</question_text>"
+                + "<options><option id='1' len='10' /><option id='2' len='10' /></options>"
+                + "<question_type>4</question_type><ref_section_id>sec2</ref_section_id>"
+                + "<qlib_qst_type>667</qlib_qst_type><ref_question_id>f3</ref_question_id></element>"
+                + "<element type='3' id='f4'><question_text>{{1}} missing</question_text>"
+                + "<options><option id='1' len='5' /></options>"
+                + "<question_type>4</question_type><ref_section_id>sec2</ref_section_id>"
+                + "<qlib_qst_type>667</qlib_qst_type><ref_question_id>f4</ref_question_id></element>"
+                + "</elements>");
+        write(directory, "correctAnswer.xml", "<elements>"
+                + "<element id='f1'><answers><answer id='1' score='1'>tradition</answer></answers></element>"
+                + "<element id='f2'><answers><answer id='1' score='1'>behavior/behaviour</answer></answers></element>"
+                + "<element id='f3'><answers><answer id='1' score='1'>first</answer>"
+                + "<answer id='2' score='1'>second/2nd</answer></answers></element>"
+                + "<element id='f4'><answers /></element>"
+                + "</elements>");
+
+        XmlQuestionPackage.Result result = XmlQuestionPackage.parse(directory, IDENTITY);
+        CurrentQuestionSet.Snapshot snapshot = CurrentQuestionSet.build(IDENTITY, result.roots, true);
+        assertEquals(Arrays.asList(
+                "【中英检测。】",
+                "1. ___ n. 传统：tradition",
+                "2. ___ n. 举止，行为：behavior/behaviour",
+                "【语境填词。】",
+                "3. Fill ___ and ___.：(1) first；(2) second/2nd",
+                "4. ___ missing：（无答案）"),
+                CurrentQuestionSet.renderAnswerLines(snapshot));
+        assertEquals(3, result.report.answersPresent);
+        assertEquals(1, result.report.answersMissing);
+        assertEquals(0, result.report.unsupportedFormats);
+        assertEquals(AnswerRecord.FORMAT_FILL_BLANK, result.records.get(0).answerFormat);
+        assertEquals("tradition", result.records.get(0).answerValue);
+        assertEquals("behavior/behaviour", result.records.get(1).answerValue);
+        JSONArray multi = new JSONArray(result.records.get(2).answerValue);
+        assertEquals(2, multi.length());
+        assertEquals("1", multi.getJSONObject(0).getString("id"));
+        assertEquals("first", multi.getJSONObject(0).getString("answer"));
+        assertEquals("2", multi.getJSONObject(1).getString("id"));
+        assertEquals("second/2nd", multi.getJSONObject(1).getString("answer"));
+        assertEquals("answer_field_empty", result.records.get(3).missingReason);
+        assertEquals(3, CurrentQuestionSet.answers(snapshot).size());
+    }
+
+    @Test
+    public void parsesMultiChoiceJudgeAndUnsupportedSpokenTypes() throws Exception {
+        File directory = temp.newFolder().getCanonicalFile();
+        write(directory, "paper.xml", "<elements>"
+                + "<element id='m1' type='3'><question_type>2</question_type><ref_question_id>m1</ref_question_id>"
+                + "<question_text>Pick two</question_text>"
+                + "<options><option id='A'>Alpha</option><option id='B'>Bravo</option><option id='C'>Charlie</option></options></element>"
+                + "<element id='j1' type='3'><question_type>3</question_type><ref_question_id>j1</ref_question_id>"
+                + "<question_text>True or false?</question_text></element>"
+                + "<element id='s1' type='3'><question_type>9</question_type><ref_question_id>s1</ref_question_id>"
+                + "<question_text>Read aloud</question_text></element>"
+                + "</elements>");
+        write(directory, "correctAnswer.xml", "<elements>"
+                + "<element id='m1'><answers>AC</answers></element>"
+                + "<element id='j1'><answers>t</answers></element>"
+                + "<element id='s1' />"
+                + "</elements>");
+
+        XmlQuestionPackage.Result result = XmlQuestionPackage.parse(directory, IDENTITY);
+        CurrentQuestionSet.Snapshot snapshot = CurrentQuestionSet.build(IDENTITY, result.roots, true);
+        assertEquals(Arrays.asList(
+                "1. Pick two：Alpha、Charlie",
+                "2. True or false?：T"),
+                CurrentQuestionSet.renderAnswerLines(snapshot));
+        assertEquals(2, result.report.answersPresent);
+        assertEquals(1, result.report.answersMissing);
+        assertEquals(1, result.report.unsupportedFormats);
+        assertEquals("A,C", result.records.get(0).answerValue);
+        assertEquals(AnswerRecord.FORMAT_MULTI_CHOICE, result.records.get(0).answerFormat);
+        assertEquals("T", result.records.get(1).answerValue);
+        assertEquals("unsupported_xml_question_type", result.records.get(2).missingReason);
     }
 
     @Test

@@ -59,6 +59,27 @@ public final class CurrentQuestionSetTest {
     }
 
     @Test
+    public void rendersFillBlankPlaintextAndMultiBlankWithoutMasking() {
+        CurrentQuestionSet.Item single = new CurrentQuestionSet.Item("F1", "F1",
+                XmlQuestionPackage.TYPE_FILL_BLANK, "{{1}}&nbsp;n. 传统", "tradition",
+                Collections.emptyList());
+        assertEquals("tradition", CurrentQuestionSet.answerDisplay(single));
+
+        CurrentQuestionSet.Item withComma = new CurrentQuestionSet.Item("F2", "F2",
+                XmlQuestionPackage.TYPE_FILL_BLANK, "Reply", "Yes, I do",
+                Collections.emptyList());
+        assertEquals("Yes, I do", CurrentQuestionSet.answerDisplay(withComma));
+
+        CurrentQuestionSet.Item multiBlank = new CurrentQuestionSet.Item("F3", "F3",
+                XmlQuestionPackage.TYPE_FILL_BLANK, "Two blanks",
+                "[{\"id\":\"1\",\"answer\":\"first\"},{\"id\":\"2\",\"answer\":\"second/2nd\"}]",
+                Collections.emptyList());
+        assertEquals("(1) first；(2) second/2nd", CurrentQuestionSet.answerDisplay(multiBlank));
+
+        assertEquals("___ n. 传统", CurrentQuestionSet.clean("{{1}}&nbsp;n. 传统"));
+    }
+
+    @Test
     public void answersMapUsesQuestionIdsOnlyForAnsweredItems() {
         QuestionModel answered = question("Q-A", 1, "A?", "B", false,
                 option("A", "Alpha"), option("B", "Bravo"));
