@@ -4,12 +4,17 @@ import android.content.Context;
 import android.os.SystemClock;
 import android.webkit.WebView;
 
+import java.io.ByteArrayOutputStream;
+import java.lang.reflect.Method;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Random;
 import java.util.WeakHashMap;
+import java.util.zip.GZIPOutputStream;
 
 /**
  * Runtime half of the fast-forward disguise. While armed (any auto-fill/auto-advance run in this
@@ -232,6 +237,128 @@ final class SubmitDisguise {
 
     private static String id(WebView webView) {
         return Integer.toHexString(System.identityHashCode(webView));
+    }
+
+    /**
+     * OkHttp-layer fallback for submissions that send {@code tasksJson} + {@code ut} directly to
+     * {@code task/score/submit} / {@code task/score/gzip/submit} / {@code task/score/submit/v2}.
+     * Cryptographically verifies the {@code ut} salt before touching any bytes; fails open on any
+     * mismatch or error so a submission is never corrupted.
+     */
+    static Object maybeRewriteTasksRequest(ClassLoader loader, Context context, Object request) {
+        if (!armed || loader == null || context == null || request == null) return request;
+        if (SystemClock.elapsedRealtime() > armedUntilMs) {
+            armed = false;
+            return request;
+        }
+        if (!Config.enabled(context, Config.SUBMIT_DISGUISE)) return request;
+        try {
+            String method = String.valueOf(OkHttpRecorder.callNoArg(request, "method"));
+            if (!"POST".equalsIgnoreCase(method)) return request;
+            String url = String.valueOf(OkHttpRecorder.callNoArg(request, "url"));
+            if (!TasksSubmitTimeRewriter.isTargetUrl(url)) return request;
+
+            Object body = OkHttpRecorder.callNoArg(request, "body");
+            if (body == null) return request;
+            Object contentType = OkHttpRecorder.callNoArg(body, "contentType");
+            String ctText = contentType == null ? "" : String.valueOf(contentType).toLowerCase(Locale.US);
+
+            byte[] rawBytes = OkHttpRecorder.readBodyBytes(body);
+            if (rawBytes == null || rawBytes.length == 0) return request;
+            boolean gzipped = rawBytes.length >= 2
+                    && (rawBytes[0] & 0xff) == 0x1f && (rawBytes[1] & 0xff) == 0x8b;
+            byte[] plainBytes = gzipped ? OkHttpRecorder.gunzip(rawBytes) : rawBytes;
+            if (plainBytes == null || plainBytes.length == 0) return request;
+
+            int targetSeconds = resolveTasksTargetSeconds(context);
+            if (targetSeconds <= 0) return request;
+
+            String bodyText = new String(plainBytes, StandardCharsets.UTF_8);
+            TasksSubmitTimeRewriter.Result rewritten = TasksSubmitTimeRewriter.rewrite(
+                    bodyText, ctText, targetSeconds, System.currentTimeMillis());
+            if (rewritten == null || rewritten.status == TasksSubmitTimeRewriter.Status.SKIPPED) {
+                return request;
+            }
+            if (rewritten.status == TasksSubmitTimeRewriter.Status.SALT_UNVERIFIED) {
+                LogSink.event("tasks_submit_salt_unverified", "url", LogSink.redact(url));
+                return request;
+            }
+
+            Object newBody = buildTasksRequestBody(loader, contentType, rewritten, gzipped);
+            if (newBody == null) return request;
+
+            Object reqBuilder = OkHttpRecorder.callNoArg(request, "newBuilder");
+            Class<?> requestBodyClass = Class.forName("okhttp3.RequestBody", false, loader);
+            Method methodSetter = reqBuilder.getClass().getMethod("method", String.class, requestBodyClass);
+            methodSetter.invoke(reqBuilder, method, newBody);
+            Object rebuilt = OkHttpRecorder.callNoArg(reqBuilder, "build");
+            if (rebuilt == null) return request;
+
+            LogSink.event("tasks_submit_time_disguise",
+                    "old_s", Long.toString(rewritten.oldSeconds),
+                    "new_s", Long.toString(rewritten.newSeconds),
+                    "delta_ms", Long.toString(rewritten.studyDateDeltaMs),
+                    "ut_recomputed", Boolean.toString(rewritten.utRecomputed),
+                    "gzipped", Boolean.toString(gzipped));
+            return rebuilt;
+        } catch (Throwable error) {
+            LogSink.error("tasks_submit_time_disguise", error);
+            return request;
+        }
+    }
+
+    private static int resolveTasksTargetSeconds(Context context) {
+        int configuredMin = Config.disguiseTarget(context);
+        if (configuredMin > 0) return configuredMin * 60;
+        WebView view = armedView;
+        if (view != null) {
+            long planned = source(view).totalSeconds();
+            if (planned > 0L) return (int) Math.min(86_400L, planned);
+        }
+        return 0;
+    }
+
+    private static Object buildTasksRequestBody(ClassLoader loader, Object contentType,
+                                                TasksSubmitTimeRewriter.Result result,
+                                                boolean gzipped) {
+        try {
+            Class<?> requestBodyClass = Class.forName("okhttp3.RequestBody", false, loader);
+            Class<?> mediaTypeClass = Class.forName("okhttp3.MediaType", false, loader);
+            if (gzipped) {
+                byte[] compressed = gzip(result.rewrittenBody.getBytes(StandardCharsets.UTF_8));
+                if (compressed == null) return null;
+                Method create = requestBodyClass.getMethod("create", mediaTypeClass, byte[].class);
+                return create.invoke(null, contentType, compressed);
+            }
+            if (!result.isJsonBody && result.formFields != null && !result.formFields.isEmpty()) {
+                try {
+                    Class<?> formBuilderClass = Class.forName("okhttp3.FormBody$Builder", false, loader);
+                    Object builder = formBuilderClass.getDeclaredConstructor().newInstance();
+                    Method add = formBuilderClass.getMethod("add", String.class, String.class);
+                    for (TasksSubmitTimeRewriter.FormField field : result.formFields) {
+                        add.invoke(builder, field.name, field.value);
+                    }
+                    return formBuilderClass.getMethod("build").invoke(builder);
+                } catch (Throwable ignored) {
+                    // Fall through to RequestBody.create(MediaType, String).
+                }
+            }
+            Method create = requestBodyClass.getMethod("create", mediaTypeClass, String.class);
+            return create.invoke(null, contentType, result.rewrittenBody);
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static byte[] gzip(byte[] bytes) {
+        try (ByteArrayOutputStream output = new ByteArrayOutputStream();
+             GZIPOutputStream gzip = new GZIPOutputStream(output)) {
+            gzip.write(bytes);
+            gzip.finish();
+            return output.toByteArray();
+        } catch (Throwable ignored) {
+            return null;
+        }
     }
 
     private static final class Plan {

@@ -137,6 +137,16 @@ final class InjectedUi {
         });
     }
 
+    static void refreshAutoBoatState() {
+        MAIN.post(() -> {
+            synchronized (ATTACHED) {
+                for (Root root : ATTACHED.values()) {
+                    root.syncAutoBoatViews();
+                }
+            }
+        });
+    }
+
     private static ViewGroup decor(Activity activity) {
         try {
             View decor = activity.getWindow().getDecorView();
@@ -233,6 +243,23 @@ final class InjectedUi {
         return "PK 伪装用时：" + (sec <= 0 ? "自动（2.5~4s/词）" : sec + " 秒") + "（点击切换）";
     }
 
+    private static String fillWrongLabel(Context context) {
+        int wrong = Config.fillWrongCount(context);
+        return "填答控分：" + (wrong <= 0 ? "不控分（全对）" : "随机错 " + wrong + " 题") + "（点击切换）";
+    }
+
+    private static String autoBoatSkipLabel(Context context) {
+        return "跳过动画：" + (Config.autoBoatSkipAnim(context) ? "开" : "关");
+    }
+
+    private static String autoBoatDelayLabel(Context context) {
+        return "间隔：" + Config.autoBoatDelayMs(context) + "ms";
+    }
+
+    private static String autoBoatAccuracyLabel(Context context) {
+        return "正确率：" + Config.autoBoatAccuracy(context) + "%";
+    }
+
     /** Compact flag label for the two-column switch grid. */
     private static String flagShortLabel(String key) {
         if (Config.ACTIVITY.equals(key)) return "Activity 生命周期";
@@ -249,6 +276,7 @@ final class InjectedUi {
         if (Config.AUTO_ADVANCE.equals(key)) return "自动听音交卷";
         if (Config.SUBMIT_DISGUISE.equals(key)) return "提交时间伪装";
         if (Config.WORD_PK.equals(key)) return "单词 PK 跳过";
+        if (Config.AUTO_BOAT.equals(key)) return "百舸争流跳过";
         return key;
     }
 
@@ -338,6 +366,8 @@ final class InjectedUi {
         Button hotWordPkButton;
         Button wordPkToggleButton;
         TextView wordPkStatus;
+        Button autoBoatToggleButton;
+        TextView autoBoatStatus;
         EditText traceInput;
         TextView traceResult;
         String lastDevDump = "";
@@ -668,6 +698,15 @@ final class InjectedUi {
             });
             content.addView(disguise, fullWidth(context));
 
+            Button fillWrong = smallButton(context, fillWrongLabel(activity));
+            fillWrong.setOnClickListener(view -> {
+                int next = Config.nextFillWrongCount(Config.fillWrongCount(activity));
+                Config.setFillWrongCount(activity, next);
+                fillWrong.setText(fillWrongLabel(activity));
+                Toast.makeText(activity, fillWrongLabel(activity), Toast.LENGTH_SHORT).show();
+            });
+            content.addView(fillWrong, fullWidth(context));
+
             content.addView(caption(context, "单词 PK（独立功能，不依赖题库）"));
             wordPkStatus = text(context, 11, palette.secondaryText, WordPk.statusLine());
             content.addView(wordPkStatus);
@@ -709,6 +748,38 @@ final class InjectedUi {
             });
             content.addView(wordPkTime, fullWidth(context));
 
+            content.addView(caption(context, "百舸争流（龙舟，独立功能）"));
+            autoBoatStatus = text(context, 11, palette.secondaryText, AutoBoat.statusLine());
+            content.addView(autoBoatStatus);
+
+            autoBoatToggleButton = smallButton(context, "开始百舸");
+            autoBoatToggleButton.setOnClickListener(view -> toggleAutoBoat());
+            Button autoBoatSkip = smallButton(context, autoBoatSkipLabel(activity));
+            autoBoatSkip.setOnClickListener(view -> {
+                boolean next = !Config.autoBoatSkipAnim(activity);
+                Config.setAutoBoatSkipAnim(activity, next);
+                autoBoatSkip.setText(autoBoatSkipLabel(activity));
+                AutoBoat.updateConfigIfRunning(activity);
+                Toast.makeText(activity, autoBoatSkipLabel(activity), Toast.LENGTH_SHORT).show();
+            });
+            content.addView(buttonPair(context, autoBoatToggleButton, autoBoatSkip));
+
+            Button autoBoatDelay = smallButton(context, autoBoatDelayLabel(activity));
+            autoBoatDelay.setOnClickListener(view -> {
+                int next = Config.nextAutoBoatDelayMs(Config.autoBoatDelayMs(activity));
+                Config.setAutoBoatDelayMs(activity, next);
+                autoBoatDelay.setText(autoBoatDelayLabel(activity));
+                AutoBoat.updateConfigIfRunning(activity);
+            });
+            Button autoBoatAccuracy = smallButton(context, autoBoatAccuracyLabel(activity));
+            autoBoatAccuracy.setOnClickListener(view -> {
+                int next = Config.nextAutoBoatAccuracy(Config.autoBoatAccuracy(activity));
+                Config.setAutoBoatAccuracy(activity, next);
+                autoBoatAccuracy.setText(autoBoatAccuracyLabel(activity));
+                AutoBoat.updateConfigIfRunning(activity);
+            });
+            content.addView(buttonPair(context, autoBoatDelay, autoBoatAccuracy));
+
             content.addView(caption(context, "自动化日志"));
             automationOutput = text(context, 11, palette.primaryText, "（未执行）");
             automationOutput.setTextIsSelectable(true);
@@ -734,7 +805,7 @@ final class InjectedUi {
                             Config.LOG_FILE, Config.LOG_RAW_BRIDGE}));
             content.addView(flagGroup(context, "自动化（高风险）",
                     new String[]{Config.AUTO_FILL, Config.AUTO_ADVANCE,
-                            Config.SUBMIT_DISGUISE, Config.WORD_PK}));
+                            Config.SUBMIT_DISGUISE, Config.WORD_PK, Config.AUTO_BOAT}));
             content.addView(text(context, 11, palette.secondaryText,
                     "开关就地生效；完整说明见 README。"));
             return content;
@@ -1031,6 +1102,39 @@ final class InjectedUi {
             }
         }
 
+        private void toggleAutoBoat() {
+            if (AutoBoat.isRunning()) {
+                appendAutomation("auto_boat: 正在停止…");
+                AutoBoat.stop(json -> {
+                    appendAutomation("auto_boat stop: " + compactJson(json));
+                    syncAutoBoatViews();
+                });
+                return;
+            }
+            if (!Config.enabled(activity, Config.AUTO_BOAT)) {
+                Toast.makeText(activity, "请先在“开关”里打开：百舸争流跳过", Toast.LENGTH_LONG).show();
+                return;
+            }
+            appendAutomation("auto_boat: 启动中（请在进入百舸游戏页后启动）…");
+            AutoBoat.start(activity, json -> {
+                appendAutomation("auto_boat: " + compactJson(json));
+                syncAutoBoatViews();
+                LogSink.diagnostic("panel_auto_boat", Trace.newTraceId(), Trace.newRequestId(),
+                        "ok", "", 0, "result", LogSink.limit(LogSink.redact(json), 200));
+            });
+        }
+
+        void syncAutoBoatViews() {
+            boolean running = AutoBoat.isRunning();
+            if (autoBoatToggleButton != null) {
+                autoBoatToggleButton.setText(running ? "停止百舸" : "开始百舸");
+                autoBoatToggleButton.setTextColor(running ? palette.dangerText : palette.primaryText);
+            }
+            if (autoBoatStatus != null) {
+                autoBoatStatus.setText(AutoBoat.statusLine());
+            }
+        }
+
         /** Appends one timestamped automation line; the two actions no longer overwrite each other. */
         private void appendAutomation(String text) {
             String line = "[" + DateFormat.format("HH:mm:ss", System.currentTimeMillis())
@@ -1209,6 +1313,7 @@ final class InjectedUi {
                     diagnostics.setText(diagnosticsText);
                     logStatus.setText(logText);
                     syncWordPkViews();
+                    syncAutoBoatViews();
                 });
             });
         }

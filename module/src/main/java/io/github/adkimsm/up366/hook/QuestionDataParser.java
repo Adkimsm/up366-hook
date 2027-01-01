@@ -48,6 +48,14 @@ final class QuestionDataParser {
                 JSONObject pageConfig = new JSONObject(json);
                 JSONObject question = pageConfig.optJSONObject("questionObj");
                 if (question != null) expand(question, file, output, 0, "");
+                JSONArray list = pageConfig.optJSONArray("questionList");
+                if (list == null) list = pageConfig.optJSONArray("questions");
+                if (list != null) {
+                    for (int i = 0; i < list.length(); i++) {
+                        JSONObject item = list.optJSONObject(i);
+                        if (item != null) expand(item, file, output, 0, "");
+                    }
+                }
             } catch (Throwable error) {
                 LogSink.event("question_parse_error", "file", LogSink.hash(file.getAbsolutePath()),
                         "error", error.getClass().getSimpleName() + ": " + LogSink.safe(error.getMessage()));
@@ -217,26 +225,28 @@ final class QuestionDataParser {
             String canonical = entry.getCanonicalPath();
             if (!canonical.equals(root) && !canonical.startsWith(root + File.separator)) continue;
             if (java.nio.file.Files.isSymbolicLink(entry.toPath())) continue;
-            if (entry.isDirectory()) collect(entry, root, files);
-            else if ("questionData.js".equals(entry.getName())) files.add(entry);
+            if (entry.isDirectory()) {
+                collect(entry, root, files);
+            } else if (isSupportedQuestionFile(entry, directory)) {
+                files.add(entry);
+            }
         }
     }
 
-    private static String read(File file) throws Exception {
-        if (file.length() > MAX_FILE_BYTES) throw new IllegalArgumentException("file too large");
-        StringBuilder result = new StringBuilder((int) file.length());
-        try (BufferedReader reader = new BufferedReader(new InputStreamReader(
-                new FileInputStream(file), StandardCharsets.UTF_8))) {
-            char[] buffer = new char[8192];
-            int read;
-            while ((read = reader.read(buffer)) >= 0) {
-                if (result.length() + read > MAX_FILE_BYTES) {
-                    throw new IllegalArgumentException("file grew beyond size limit");
-                }
-                result.append(buffer, 0, read);
-            }
+    private static boolean isSupportedQuestionFile(File file, File parent) {
+        String lower = file.getName().toLowerCase(java.util.Locale.US);
+        if ("questiondata.js".equals(lower) || "page1.js".equals(lower)) return true;
+        if ("questiondata.js.u3enc".equals(lower)) {
+            return !new File(parent, "questionData.js").isFile();
         }
-        return result.toString();
+        if ("page1.js.u3enc".equals(lower)) {
+            return !new File(parent, "page1.js").isFile();
+        }
+        return false;
+    }
+
+    private static String read(File file) throws Exception {
+        return PackageCrypto.readUtf8WithDecrypt(file, MAX_FILE_BYTES);
     }
 
     /** Extracts the JSON object from the small JavaScript assignment without evaluating JS. */

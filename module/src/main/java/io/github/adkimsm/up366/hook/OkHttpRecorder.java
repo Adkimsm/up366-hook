@@ -87,6 +87,7 @@ final class OkHttpRecorder {
             if (logNetwork) logRequest(request);
             captureSubmitBody(request);
             request = WordPkSubmitDisguise.maybeRewriteRequest(classLoader, current, request);
+            request = SubmitDisguise.maybeRewriteTasksRequest(classLoader, current, request);
             Object response;
             try {
                 response = callOneArg(chain, "proceed", request);
@@ -211,7 +212,7 @@ final class OkHttpRecorder {
         }
     }
 
-    private static byte[] gunzip(byte[] bytes) {
+    static byte[] gunzip(byte[] bytes) {
         try (GZIPInputStream input = new GZIPInputStream(new ByteArrayInputStream(bytes));
              ByteArrayOutputStream output = new ByteArrayOutputStream()) {
             byte[] chunk = new byte[4096];

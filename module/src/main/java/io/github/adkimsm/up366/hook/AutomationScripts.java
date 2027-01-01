@@ -83,6 +83,17 @@ final class AutomationScripts {
      * the app's {@code pointer-events:none} gating, which is what makes an instant fill possible.
      */
     static String fillScript(Map<String, String> answers) {
+        return fillScript(answers, 0);
+    }
+
+    /**
+     * Clicks the option matching each known answer inside the answering slides only. When
+     * {@code targetWrongCount > 0}, randomly picks up to that many matched questions and clicks an
+     * option whose {@code u3-opt-id} is not in the answer set (score control). The preview list
+     * rendered under {@code #first-wrap} is deliberately skipped.
+     */
+    static String fillScript(Map<String, String> answers, int targetWrongCount) {
+        int safeWrong = Math.max(0, targetWrongCount);
         StringBuilder map = new StringBuilder("{");
         if (answers != null) {
             for (Map.Entry<String, String> entry : answers.entrySet()) {
@@ -96,22 +107,39 @@ final class AutomationScripts {
         }
         map.append('}');
         return "(function(){try{"
-                + "var answers=" + map + ";"
-                + "var out={filled:0,clickedOptions:0,missing:0,noOption:0,"
+                + "var answers=" + map + ";var targetWrong=" + safeWrong + ";"
+                + "var out={filled:0,wrong:0,clickedOptions:0,missing:0,noOption:0,"
                 + "selected:0,slides:0};"
                 + "var slides=document.querySelectorAll('.swiper-slide');out.slides=slides.length;"
+                + "var wrongSet={};"
+                + "if(targetWrong>0){var avail=[];for(var k in answers){"
+                + "for(var si=0;si<slides.length;si++){if(slides[si].querySelector('[question_id=\"'+k+'\"]')){avail.push(k);break;}}}"
+                + "for(var a=avail.length-1;a>0;a--){var r=Math.floor(Math.random()*(a+1));"
+                + "var tmp=avail[a];avail[a]=avail[r];avail[r]=tmp;}"
+                + "var pick=Math.min(targetWrong,avail.length);"
+                + "for(var p=0;p<pick;p++)wrongSet[avail[p]]=true;}"
                 + "for(var qid in answers){"
-                + "var letters=String(answers[qid]).split(',');var clicked=0,found=0;"
+                + "var letters=String(answers[qid]).split(',');var letterSet={};"
+                + "for(var li=0;li<letters.length;li++){var lt=letters[li].trim();if(lt)letterSet[lt]=true;}"
+                + "var clicked=0,found=0,madeWrong=false;"
                 + "for(var i=0;i<slides.length;i++){"
                 + "var q=slides[i].querySelector('[question_id=\"'+qid+'\"]');"
                 + "if(!q)continue;found++;"
+                + "if(wrongSet[qid]){"
+                + "var allOpts=q.querySelectorAll('.u3-qst-opt[u3-opt-id]');var wrongPool=[];"
+                + "for(var wi=0;wi<allOpts.length;wi++){var oid=String(allOpts[wi].getAttribute('u3-opt-id')||'').trim();"
+                + "if(oid&&!letterSet[oid])wrongPool.push(allOpts[wi]);}"
+                + "if(wrongPool.length>0){"
+                + "var chosen=wrongPool[Math.floor(Math.random()*wrongPool.length)];"
+                + "if(!chosen.classList.contains('u3-selected'))chosen.click();"
+                + "clicked++;madeWrong=true;continue;}}"
                 + "for(var j=0;j<letters.length;j++){"
                 + "var L=letters[j].trim();if(!L)continue;"
                 + "var opt=q.querySelector('.u3-qst-opt[u3-opt-id=\"'+L+'\"]');"
                 + "if(!opt)continue;"
                 + "if(!opt.classList.contains('u3-selected'))opt.click();"
                 + "clicked++;}}"
-                + "if(!found)out.missing++;else if(clicked>0){out.filled++;out.clickedOptions+=clicked;}"
+                + "if(!found)out.missing++;else if(clicked>0){out.filled++;if(madeWrong)out.wrong++;out.clickedOptions+=clicked;}"
                 + "else out.noOption++;}"
                 + "out.selected=document.querySelectorAll('.swiper-slide .u3-qst-opt.u3-selected').length;"
                 + "return JSON.stringify(out);"

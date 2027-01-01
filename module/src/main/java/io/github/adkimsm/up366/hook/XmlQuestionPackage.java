@@ -28,7 +28,9 @@ import javax.xml.parsers.DocumentBuilderFactory;
 /** Reads the loose XML files used by the common-answer page. */
 final class XmlQuestionPackage {
     private static final String PAPER = "paper.xml";
+    private static final String PAPER_ENC = "paper.xml.u3enc";
     private static final String ANSWERS = "correctAnswer.xml";
+    private static final String ANSWERS_ENC = "correctAnswer.xml.u3enc";
     private static final Pattern FILE_ID = Pattern.compile("[0-9]{1,32}");
     private static final int MAX_XML_SIZE = 4 * 1024 * 1024;
     private static final int MAX_ELEMENTS = 5000;
@@ -49,14 +51,15 @@ final class XmlQuestionPackage {
             }
             String path = args.optString("path", "");
             File requested = new File(path);
-            if (!requested.isAbsolute() || !PAPER.equals(requested.getName())) return null;
+            String name = requested.getName();
+            if (!requested.isAbsolute() || (!PAPER.equals(name) && !PAPER_ENC.equals(name))) return null;
             File parent = requested.getParentFile();
             if (parent == null || !FILE_ID.matcher(parent.getName()).matches()) return null;
             File resources = new File(filesDir.getCanonicalFile(), "resources");
             File directory = new File(resources, parent.getName());
             if (!directory.equals(parent.getCanonicalFile())
                     || Files.isSymbolicLink(requested.toPath())
-                    || !new File(directory, PAPER).equals(requested.getCanonicalFile())) return null;
+                    || !new File(directory, name).equals(requested.getCanonicalFile())) return null;
             return directory;
         } catch (IOException | JSONException ignored) {
             return null;
@@ -65,8 +68,8 @@ final class XmlQuestionPackage {
 
     static Result parse(File directory, PackageIdentity identity) throws Exception {
         if (!directory.equals(directory.getCanonicalFile())) throw new IOException("invalid_xml_directory");
-        File paper = new File(directory, PAPER);
-        File answers = new File(directory, ANSWERS);
+        File paper = resolveXmlFile(directory, PAPER, PAPER_ENC);
+        File answers = resolveXmlFile(directory, ANSWERS, ANSWERS_ENC);
         Map<String, Element> elements = elements(readXml(paper));
         Map<String, Element> answerElements = elements(readXml(answers));
         Map<String, List<QuestionModel>> children = new LinkedHashMap<>();
@@ -128,29 +131,28 @@ final class XmlQuestionPackage {
         return new Result(roots, records, report);
     }
 
+    private static File resolveXmlFile(File directory, String plainName, String encName) {
+        File plain = new File(directory, plainName);
+        if (plain.isFile()) return plain;
+        File enc = new File(directory, encName);
+        if (enc.isFile()) return enc;
+        return plain;
+    }
+
     private static Element readXml(File file) throws Exception {
         if (Files.isSymbolicLink(file.toPath()) || !file.equals(file.getCanonicalFile())
                 || !file.isFile() || file.length() > MAX_XML_SIZE) {
             throw new IOException("invalid_xml_file");
         }
-        StringBuilder xml = new StringBuilder();
-        try (Reader reader = new InputStreamReader(Files.newInputStream(file.toPath()),
-                StandardCharsets.UTF_8.newDecoder())) {
-            char[] buffer = new char[8192];
-            int read;
-            while ((read = reader.read(buffer)) != -1) {
-                if (xml.length() + read > MAX_XML_SIZE) throw new IOException("xml_file_too_large");
-                xml.append(buffer, 0, read);
-            }
-        }
+        String xml = PackageCrypto.readUtf8WithDecrypt(file, MAX_XML_SIZE);
         // Android and the JVM support different XML features. Reject DTDs before invoking either parser.
         if (xml.indexOf("<!DOCTYPE") >= 0) throw new IOException("xml_doctype_disallowed");
-        if (xml.length() > 0 && xml.charAt(0) == '\uFEFF') xml.deleteCharAt(0);
+        if (xml.length() > 0 && xml.charAt(0) == '\uFEFF') xml = xml.substring(1);
         DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
         factory.setExpandEntityReferences(false);
         DocumentBuilder builder = factory.newDocumentBuilder();
         builder.setErrorHandler(new DefaultHandler());
-        Document document = builder.parse(new InputSource(new StringReader(xml.toString())));
+        Document document = builder.parse(new InputSource(new StringReader(xml)));
         Element root = document.getDocumentElement();
         if (root == null || !"elements".equals(root.getTagName())) throw new IOException("invalid_xml_root");
         return root;

@@ -283,8 +283,9 @@ final class Automation {
     private static void executeFill(final WebView webView, final Advance run, final FillQueue queue,
                                     final FillQueue.Round round, final Runnable done) {
         boolean commonAnswer = round.snapshot() != null && round.snapshot().commonAnswer;
+        int wrongCount = commonAnswer ? 0 : Config.fillWrongCount(webView.getContext());
         String script = commonAnswer ? CommonAnswerScripts.fill(round.answers())
-                : AutomationScripts.fillScript(round.answers());
+                : AutomationScripts.fillScript(round.answers(), wrongCount);
         // Recheck on the UI thread immediately before evaluating; queued work may outlive a paper.
         MAIN.post(() -> {
             if (commonAnswer && (QuestionPackageRecorder.fillTarget(round.snapshot()) != webView

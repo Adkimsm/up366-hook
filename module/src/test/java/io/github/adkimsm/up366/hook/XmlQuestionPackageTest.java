@@ -86,6 +86,22 @@ public final class XmlQuestionPackageTest {
     }
 
     @Test
+    public void decryptsU3encPaperAndAnswerXmlTransparently() throws Exception {
+        File directory = temp.newFolder().getCanonicalFile();
+        String paperXml = "<elements>" + question("q1", "q1", "Encrypted question") + "</elements>";
+        String answerXml = "<elements><element id='q1'><answers>B</answers></element></elements>";
+        byte[] iv = new byte[]{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};
+        Files.write(new File(directory, "paper.xml.u3enc").toPath(),
+                PackageCrypto.encryptU3enc(paperXml.getBytes(StandardCharsets.UTF_8), iv));
+        Files.write(new File(directory, "correctAnswer.xml.u3enc").toPath(),
+                PackageCrypto.encryptU3enc(answerXml.getBytes(StandardCharsets.UTF_8), iv));
+
+        XmlQuestionPackage.Result result = XmlQuestionPackage.parse(directory, IDENTITY);
+        assertEquals(1, result.report.answersPresent);
+        assertEquals("B", result.records.get(0).answerValue);
+    }
+
+    @Test
     public void matchesAllAnswersInLocalTwentyQuestionSample() throws Exception {
         String sample = System.getenv("UP366_XML_SAMPLE");
         assumeTrue(sample != null && !sample.isEmpty());

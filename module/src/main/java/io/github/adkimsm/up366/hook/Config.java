@@ -29,6 +29,7 @@ final class Config {
     static final String AUTO_ADVANCE = "auto_advance";
     static final String SUBMIT_DISGUISE = "submit_disguise";
     static final String WORD_PK = "word_pk";
+    static final String AUTO_BOAT = "auto_boat";
 
     /** Int-valued preference (not a boolean toggle): index into {@link SpeedProfile#LEVELS}. */
     static final String SPEED_PROFILE = "speed_profile";
@@ -38,6 +39,17 @@ final class Config {
 
     /** Preset disguise totals in minutes; the panel cycles through them. */
     static final int[] DISGUISE_TARGET_PRESETS = {0, 15, 20, 30};
+
+    /** Int-valued preference: score-control target wrong question count for standard fill (0 = all right). */
+    static final String FILL_WRONG_COUNT = "fill_wrong_count";
+    static final int[] FILL_WRONG_PRESETS = {0, 1, 2, 3, 5};
+
+    /** Independent AutoBoat (regatta) preferences. */
+    static final String AUTO_BOAT_SKIP_ANIM = "auto_boat_skip_anim";
+    static final String AUTO_BOAT_ACCURACY = "auto_boat_accuracy";
+    static final String AUTO_BOAT_DELAY_MS = "auto_boat_delay_ms";
+    static final int[] AUTO_BOAT_ACCURACY_PRESETS = {100, 95, 90, 80};
+    static final int[] AUTO_BOAT_DELAY_PRESETS = {0, 50, 100, 200, 500};
 
     /** Independent Word PK preferences (not tied to question packages or listening speed). */
     static final String WORD_PK_SKIP_ANIM = "word_pk_skip_anim";
@@ -62,7 +74,7 @@ final class Config {
 
     static final String[] KEYS = {
             ACTIVITY, NETWORK, WEBVIEW, PROBE, BRIDGE, QUESTION_METADATA, ANSWER_INDEX, INJECT_UI,
-            LOG_FILE, LOG_RAW_BRIDGE, AUTO_FILL, AUTO_ADVANCE, SUBMIT_DISGUISE, WORD_PK
+            LOG_FILE, LOG_RAW_BRIDGE, AUTO_FILL, AUTO_ADVANCE, SUBMIT_DISGUISE, WORD_PK, AUTO_BOAT
     };
 
     private static final Object LOCK = new Object();
@@ -320,6 +332,107 @@ final class Config {
             if (preset > current) return preset;
         }
         return WORD_PK_TIME_PRESETS[0];
+    }
+
+    static int fillWrongCount(Context context) {
+        if (context == null) return 0;
+        try {
+            int value = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                    .getInt(FILL_WRONG_COUNT, 0);
+            return Math.max(0, Math.min(20, value));
+        } catch (Throwable ignored) {
+            return 0;
+        }
+    }
+
+    static void setFillWrongCount(Context context, int count) {
+        if (context == null) return;
+        int safe = Math.max(0, Math.min(20, count));
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .edit().putInt(FILL_WRONG_COUNT, safe).apply();
+        LogSink.event("config_updated", "key", FILL_WRONG_COUNT,
+                "value", Integer.toString(safe), "status", "ok");
+    }
+
+    static int nextFillWrongCount(int current) {
+        for (int preset : FILL_WRONG_PRESETS) {
+            if (preset > current) return preset;
+        }
+        return FILL_WRONG_PRESETS[0];
+    }
+
+    static boolean autoBoatSkipAnim(Context context) {
+        if (context == null) return true;
+        try {
+            return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                    .getBoolean(AUTO_BOAT_SKIP_ANIM, true);
+        } catch (Throwable ignored) {
+            return true;
+        }
+    }
+
+    static void setAutoBoatSkipAnim(Context context, boolean enabled) {
+        if (context == null) return;
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .edit().putBoolean(AUTO_BOAT_SKIP_ANIM, enabled).apply();
+        LogSink.event("config_updated", "key", AUTO_BOAT_SKIP_ANIM,
+                "value", Boolean.toString(enabled), "status", "ok");
+    }
+
+    static int autoBoatAccuracy(Context context) {
+        if (context == null) return 100;
+        try {
+            int value = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                    .getInt(AUTO_BOAT_ACCURACY, 100);
+            return Math.max(0, Math.min(100, value));
+        } catch (Throwable ignored) {
+            return 100;
+        }
+    }
+
+    static void setAutoBoatAccuracy(Context context, int accuracy) {
+        if (context == null) return;
+        int safe = Math.max(0, Math.min(100, accuracy));
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .edit().putInt(AUTO_BOAT_ACCURACY, safe).apply();
+        LogSink.event("config_updated", "key", AUTO_BOAT_ACCURACY,
+                "value", Integer.toString(safe), "status", "ok");
+    }
+
+    static int nextAutoBoatAccuracy(int current) {
+        for (int i = 0; i < AUTO_BOAT_ACCURACY_PRESETS.length; i++) {
+            if (AUTO_BOAT_ACCURACY_PRESETS[i] == current) {
+                return AUTO_BOAT_ACCURACY_PRESETS[(i + 1) % AUTO_BOAT_ACCURACY_PRESETS.length];
+            }
+        }
+        return AUTO_BOAT_ACCURACY_PRESETS[0];
+    }
+
+    static int autoBoatDelayMs(Context context) {
+        if (context == null) return 100;
+        try {
+            int value = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                    .getInt(AUTO_BOAT_DELAY_MS, 100);
+            return Math.max(0, Math.min(5000, value));
+        } catch (Throwable ignored) {
+            return 100;
+        }
+    }
+
+    static void setAutoBoatDelayMs(Context context, int delayMs) {
+        if (context == null) return;
+        int safe = Math.max(0, Math.min(5000, delayMs));
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .edit().putInt(AUTO_BOAT_DELAY_MS, safe).apply();
+        LogSink.event("config_updated", "key", AUTO_BOAT_DELAY_MS,
+                "value", Integer.toString(safe), "status", "ok");
+    }
+
+    static int nextAutoBoatDelayMs(int current) {
+        for (int preset : AUTO_BOAT_DELAY_PRESETS) {
+            if (preset > current) return preset;
+        }
+        return AUTO_BOAT_DELAY_PRESETS[0];
     }
 
     static boolean isKnownKey(String key) {

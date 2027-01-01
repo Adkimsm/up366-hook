@@ -39,6 +39,27 @@ public final class AutomationScriptsTest {
         assertFalse(script.contains("'':"));
         assertFalse(script.contains("'Q3':"));
         assertTrue(script.contains("'Q\\'4':'A'"));
+        assertTrue(script.contains("targetWrong=0"));
+    }
+
+    @Test
+    public void fillScriptSupportsScoreControlAndExportsForJsdom() throws Exception {
+        Map<String, String> answers = new LinkedHashMap<>();
+        answers.put("Q1", "A");
+        answers.put("Q2", "B");
+        answers.put("Q3", "C");
+        answers.put("Q4", "D");
+
+        String scriptWrong2 = AutomationScripts.fillScript(answers, 2);
+        assertTrue(scriptWrong2.contains("targetWrong=2"));
+        assertTrue(scriptWrong2.contains("wrongPool"));
+
+        java.nio.file.Path dir = java.nio.file.Paths.get("build/generated-test-scripts");
+        java.nio.file.Files.createDirectories(dir);
+        java.nio.file.Files.write(dir.resolve("fill-wrong-2.js"),
+                scriptWrong2.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        java.nio.file.Files.write(dir.resolve("fill-wrong-0.js"),
+                AutomationScripts.fillScript(answers, 0).getBytes(java.nio.charset.StandardCharsets.UTF_8));
     }
 
     @Test
