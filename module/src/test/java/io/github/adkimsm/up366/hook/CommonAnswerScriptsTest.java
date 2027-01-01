@@ -29,6 +29,17 @@ public final class CommonAnswerScriptsTest {
         Files.write(target.resolveSibling("common-fill-mixed.js"),
                 CommonAnswerScripts.fill(mixed).getBytes(StandardCharsets.UTF_8));
 
+        Map<String, String> translate = new LinkedHashMap<>();
+        translate.put("t1", "When reports came into London Zoo.||When London Zoo received reports.");
+        translate.put("t2", "Not only had the poor [man/journalist] been arrested, but he had been sent to prison as well.");
+        translate.put("t3", "It {seems/appears} that [cats/they] fall safely.||Another version.");
+        translate.put("r1", "He decided to leave early.||He made up his mind to leave early.");
+        translate.put("c1", "Chapter text [one/two].");
+        translate.put("d1", "Listen carefully.||Pay close attention.");
+        translate.put("a1", "Because it rained.||Due to the rain.");
+        Files.write(target.resolveSibling("common-fill-translate.js"),
+                CommonAnswerScripts.fill(translate).getBytes(StandardCharsets.UTF_8));
+
         String sample = System.getenv("UP366_XML_SAMPLE");
         if (sample != null && !sample.isEmpty()) {
             XmlQuestionPackage.Result parsed = XmlQuestionPackage.parse(new java.io.File(sample).getCanonicalFile(),
@@ -42,7 +53,8 @@ public final class CommonAnswerScriptsTest {
             org.json.JSONArray questions = new org.json.JSONArray();
             for (QuestionModel question : CompositeQuestionExpander.flatten(parsed.roots)) {
                 if (question.questionType != 1 && question.questionType != 2
-                        && question.questionType != 3 && question.questionType != 4) continue;
+                        && question.questionType != 3 && question.questionType != 4
+                        && !XmlQuestionPackage.isTextAnswerType(question.questionType)) continue;
                 org.json.JSONObject object = new org.json.JSONObject();
                 object.put("question_id", question.questionId);
                 object.put("question_type", question.questionType);

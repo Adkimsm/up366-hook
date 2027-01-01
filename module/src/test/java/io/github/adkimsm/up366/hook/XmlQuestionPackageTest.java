@@ -194,6 +194,55 @@ public final class XmlQuestionPackageTest {
     }
 
     @Test
+    public void parsesTranslateAndSiblingTextQuestionTypes() throws Exception {
+        File directory = temp.newFolder().getCanonicalFile();
+        write(directory, "paper.xml", "<elements>"
+                + "<element type='2' id='sec1'><section_text>句型翻译</section_text></element>"
+                + "<element id='t1' type='3'><question_type>15</question_type><ref_section_id>sec1</ref_section_id>"
+                + "<ref_question_id>t1</ref_question_id>"
+                + "<question_text>&lt;p&gt;猫总能引起人们极大兴趣。&lt;/p&gt;</question_text></element>"
+                + "<element id='t2' type='3'><question_type>15</question_type><ref_section_id>sec1</ref_section_id>"
+                + "<ref_question_id>t2</ref_question_id>"
+                + "<question_text>那个可怜的记者被捕了。</question_text></element>"
+                + "<element id='t3' type='3'><question_type>15</question_type><ref_section_id>sec1</ref_section_id>"
+                + "<ref_question_id>t3</ref_question_id>"
+                + "<question_text>空答案翻译题</question_text></element>"
+                + "<element id='r1' type='3'><question_type>16</question_type><ref_section_id>sec1</ref_section_id>"
+                + "<ref_question_id>r1</ref_question_id><question_text>改写句型</question_text></element>"
+                + "<element id='d1' type='3'><question_type>20</question_type><ref_section_id>sec1</ref_section_id>"
+                + "<ref_question_id>d1</ref_question_id><question_text>句子默写</question_text></element>"
+                + "<element id='a1' type='3'><question_type>7</question_type><ref_section_id>sec1</ref_section_id>"
+                + "<ref_question_id>a1</ref_question_id><question_text>Why?</question_text></element>"
+                + "</elements>");
+        write(directory, "correctAnswer.xml", "<elements>"
+                + "<element id='t1'><answers>Cats never fail to fascinate human beings.||Cats always fascinate people.</answers></element>"
+                + "<element id='t2'><answers>Not only had the poor [man/journalist] been arrested.</answers></element>"
+                + "<element id='t3'><answers /></element>"
+                + "<element id='r1'><answers>Rewritten sentence.</answers></element>"
+                + "<element id='d1'><answers>Dictated sentence.</answers></element>"
+                + "<element id='a1'><answers>Because it rained.</answers></element>"
+                + "</elements>");
+
+        XmlQuestionPackage.Result result = XmlQuestionPackage.parse(directory, IDENTITY);
+        CurrentQuestionSet.Snapshot snapshot = CurrentQuestionSet.build(IDENTITY, result.roots, true);
+        assertEquals(Arrays.asList(
+                "【句型翻译】",
+                "1. 猫总能引起人们极大兴趣。：Cats never fail to fascinate human beings. | Cats always fascinate people.",
+                "2. 那个可怜的记者被捕了。：Not only had the poor [man/journalist] been arrested.",
+                "3. 空答案翻译题：（无答案）",
+                "4. 改写句型：Rewritten sentence.",
+                "5. 句子默写：Dictated sentence.",
+                "6. Why?：Because it rained."),
+                CurrentQuestionSet.renderAnswerLines(snapshot));
+        assertEquals(5, result.report.answersPresent);
+        assertEquals(1, result.report.answersMissing);
+        assertEquals(0, result.report.unsupportedFormats);
+        assertEquals("answer_field_empty", result.records.get(2).missingReason);
+        assertEquals(AnswerRecord.FORMAT_FILL_BLANK, result.records.get(0).answerFormat);
+        assertEquals(5, CurrentQuestionSet.answers(snapshot).size());
+    }
+
+    @Test
     public void matchesAllAnswersInLocalTwentyQuestionSample() throws Exception {
         String sample = System.getenv("UP366_XML_SAMPLE");
         assumeTrue(sample != null && !sample.isEmpty());

@@ -33,6 +33,19 @@ final class XmlQuestionPackage {
     static final int TYPE_JUDGE = 3;
     static final int TYPE_FILL_BLANK = 4;
     static final int TYPE_LINE_MATCH = 6;
+    static final int TYPE_ASK_ANS = 7;
+    static final int TYPE_TRANSLATE = 15;
+    static final int TYPE_SENTENCE_REWRITING = 16;
+    static final int TYPE_CHAPTER_DICTATION = 19;
+    static final int TYPE_SENTENCE_DICTATION = 20;
+
+    static boolean isTextAnswerType(int type) {
+        return type == TYPE_ASK_ANS
+                || type == TYPE_TRANSLATE
+                || type == TYPE_SENTENCE_REWRITING
+                || type == TYPE_CHAPTER_DICTATION
+                || type == TYPE_SENTENCE_DICTATION;
+    }
 
     private static final String PAPER = "paper.xml";
     private static final String PAPER_ENC = "paper.xml.u3enc";
@@ -202,7 +215,7 @@ final class XmlQuestionPackage {
             }
             return ParsedAnswer.ok(raw, AnswerRecord.FORMAT_SINGLE_CHOICE);
         }
-        if (type == TYPE_FILL_BLANK) {
+        if (type == TYPE_FILL_BLANK || isTextAnswerType(type)) {
             if (answersNode == null) {
                 return ParsedAnswer.missing(AnswerRecord.FORMAT_FILL_BLANK, "answer_field_absent", false);
             }

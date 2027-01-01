@@ -11,6 +11,7 @@ const vue = require('vue');
 const { createApp, defineComponent, h, reactive, nextTick } = vue;
 const script = fs.readFileSync(path.resolve(__dirname, '../../../build/generated-test-scripts/common-fill.js'), 'utf8');
 const mixedScript = fs.readFileSync(path.resolve(__dirname, '../../../build/generated-test-scripts/common-fill-mixed.js'), 'utf8');
+const translateScript = fs.readFileSync(path.resolve(__dirname, '../../../build/generated-test-scripts/common-fill-translate.js'), 'utf8');
 
 let clicks = 0;
 const states = { DEFAULT: 0, CHECKED: 1, WRONG: 2, CORRECTED: 3, UNCHECKED_CORRECTED: 4 };
@@ -215,6 +216,164 @@ test('blocks already-graded fill-blank questions', () => {
   const result = JSON.parse(dom.window.eval(mixedScript));
   assert.equal(result.blocked, 1);
   assert.equal(record.f1.answers[0].answer, '');
+  app.unmount();
+});
+
+test('fills mounted and virtualized translate-sentence, sentence-rewriting, dictation, and ask-answer questions', async () => {
+  document.body.innerHTML = '<div id="app"></div>';
+  const canvasValues = {};
+  const U3H5Textarea = defineComponent({
+    name: 'U3H5Textarea', __name: 'U3H5Textarea', props: ['value', 'questionKey'], emits: ['change', 'update:value'],
+    setup(p, { expose }) {
+      expose({ setValue: val => { canvasValues[p.questionKey] = val; } });
+      return () => h('div', { class: 'h5-textarea' }, p.value);
+    }
+  });
+  const RewriteRichText = defineComponent({
+    name: 'RichText', __name: 'RichText', props: ['blankOptionList'], emits: ['change'],
+    setup: p => () => h('div', { class: 'rewrite-rich-text' }, p.blankOptionList?.[0]?.value || '')
+  });
+  // Mirrors real TranslateSentence/SentenceDictation: local ref initializes on mount and only clears on "".
+  function makeTextareaQuestion(compName) {
+    return defineComponent({
+      name: compName, __name: compName, props: ['questionObj', 'userStatus', 'resultData', 'markStatus'],
+      emits: ['update:userStatus'],
+      setup(p, { emit }) {
+        const local = vue.ref((p.userStatus.answers[0] && p.userStatus.answers[0].answer) || '');
+        return () => h('div', { class: compName }, [h(U3H5Textarea, {
+          value: local.value,
+          questionKey: p.questionObj.question_id,
+          onChange: payload => {
+            local.value = payload.value;
+            emit('update:userStatus', {
+              ...p.userStatus,
+              answers: [{ id: 1, answer: payload.value, timestamp: Date.now() }]
+            });
+          }
+        })]);
+      }
+    });
+  }
+  const TranslateSentence = makeTextareaQuestion('TranslateSentence');
+  const SentenceDictation = makeTextareaQuestion('SentenceDictation');
+  const SentenceRewriting = defineComponent({
+    name: 'SentenceRewriting', __name: 'SentenceRewriting', props: ['questionObj', 'userStatus', 'resultData', 'markStatus'],
+    emits: ['update:userStatus'],
+    setup(p, { emit }) {
+      const local = vue.ref((p.userStatus.answers[0] && p.userStatus.answers[0].answer) || '');
+      return () => h('div', { class: 'SentenceRewriting' }, [h(RewriteRichText, {
+        blankOptionList: [{ value: local.value }],
+        onChange: (_opt, val) => {
+          local.value = val;
+          emit('update:userStatus', {
+            ...p.userStatus,
+            answers: [{ id: 1, answer: val, timestamp: Date.now() }]
+          });
+        }
+      })]);
+    }
+  });
+
+  const questions = reactive({
+    t1: { question_id: 't1', question_type: 15, question_text: '翻译1' },
+    t2: { question_id: 't2', question_type: 15, question_text: '翻译2' },
+    t3: { question_id: 't3', question_type: 15, question_text: '翻译3' },
+    r1: { question_id: 'r1', question_type: 16, question_text: '改写1' },
+    c1: { question_id: 'c1', question_type: 19, question_text: '篇章默写1' },
+    d1: { question_id: 'd1', question_type: 20, question_text: '句子默写1' },
+    a1: { question_id: 'a1', question_type: 7, question_text: '问答1' }
+  });
+  const record = reactive({
+    t1: { questionId: 't1', questionType: 15, answers: [{ id: 1, answer: '', timestamp: 0 }] },
+    t2: { questionId: 't2', questionType: 15, answers: [{ id: 1, answer: '', timestamp: 0 }] },
+    t3: { questionId: 't3', questionType: 15, answers: [{ id: 1, answer: '', timestamp: 0 }] },
+    r1: { questionId: 'r1', questionType: 16, answers: [{ id: 1, answer: '', timestamp: 0 }] },
+    c1: { questionId: 'c1', questionType: 19, answers: [{ id: 1, answer: '', timestamp: 0 }] },
+    d1: { questionId: 'd1', questionType: 20, answers: [{ id: 1, answer: '', timestamp: 0 }] },
+    a1: { questionId: 'a1', questionType: 7, answers: '', timestamp: 0 }
+  });
+  const view = defineComponent({
+    props: ['questionMap', 'userStatusRecord', 'isSubmit'], emits: ['update-user-status'],
+    setup: (p, { emit }) => () => h('div', [
+      h(TranslateSentence, {
+        questionObj: questions.t1, userStatus: record.t1, resultData: { result: -1 }, markStatus: 0,
+        'onUpdate:userStatus': status => emit('update-user-status', status, 't1')
+      }),
+      h(SentenceRewriting, {
+        questionObj: questions.r1, userStatus: record.r1, resultData: { result: -1 }, markStatus: 0,
+        'onUpdate:userStatus': status => emit('update-user-status', status, 'r1')
+      }),
+      h(SentenceDictation, {
+        questionObj: questions.d1, userStatus: record.d1, resultData: { result: -1 }, markStatus: 0,
+        'onUpdate:userStatus': status => emit('update-user-status', status, 'd1')
+      })
+    ])
+  });
+  const app = createApp({ render: () => h(view, {
+    questionMap: new Map(Object.entries(questions)), userStatusRecord: record, isSubmit: false,
+    onUpdateUserStatus: (status, id) => { record[id] = status; }
+  }) });
+  app.mount('#app');
+
+  const first = JSON.parse(dom.window.eval(translateScript));
+  assert.equal(first.filled, 7);
+  assert.equal(first.verified, 7);
+  assert.equal(first.updated, 7);
+  assert.equal(first.blocked, 0);
+  assert.equal(first.failed, 0);
+  assert.equal(record.t1.answers[0].answer, 'When reports came into London Zoo.');
+  assert.equal(record.t2.answers[0].answer, 'Not only had the poor man been arrested, but he had been sent to prison as well.');
+  assert.equal(record.t3.answers[0].answer, 'It seems that cats fall safely.');
+  assert.equal(record.r1.answers[0].answer, 'He decided to leave early.');
+  assert.equal(record.c1.answers[0].answer, 'Chapter text one.');
+  assert.equal(record.d1.answers[0].answer, 'Listen carefully.');
+  assert.equal(record.a1.answers, 'Because it rained.');
+  assert.equal(canvasValues.t1, 'When reports came into London Zoo.');
+  assert.equal(canvasValues.d1, 'Listen carefully.');
+  await nextTick();
+  assert.equal(document.querySelector('.TranslateSentence .h5-textarea').textContent, 'When reports came into London Zoo.');
+  assert.equal(document.querySelector('.SentenceRewriting .rewrite-rich-text').textContent, 'He decided to leave early.');
+  assert.equal(document.querySelector('.SentenceDictation .h5-textarea').textContent, 'Listen carefully.');
+
+  const second = JSON.parse(dom.window.eval(translateScript));
+  assert.equal(second.filled, 7);
+  assert.equal(second.verified, 7);
+  assert.equal(second.updated, 0);
+  app.unmount();
+});
+
+test('blocks graded or marking translate-sentence questions', () => {
+  document.body.innerHTML = '<div id="app"></div>';
+  const TranslateSentence = defineComponent({
+    name: 'TranslateSentence', __name: 'TranslateSentence', props: ['questionObj', 'userStatus', 'resultData', 'markStatus'],
+    setup: () => () => h('div', { class: 'TranslateSentence' })
+  });
+  const questions = reactive({
+    t1: { question_id: 't1', question_type: 15, question_text: '已批改' },
+    t2: { question_id: 't2', question_type: 15, question_text: '批改中' }
+  });
+  const record = reactive({
+    t1: { questionId: 't1', questionType: 15, answers: [{ id: 1, answer: '', timestamp: 0 }] },
+    t2: { questionId: 't2', questionType: 15, answers: [{ id: 1, answer: '', timestamp: 0 }] }
+  });
+  const view = defineComponent({
+    props: ['questionMap', 'userStatusRecord', 'resultDataRecord', 'isSubmit'], emits: ['update-user-status'],
+    setup: () => () => h('div', [
+      h(TranslateSentence, { questionObj: questions.t1, userStatus: record.t1, resultData: { result: 1 }, markStatus: 0 }),
+      h(TranslateSentence, { questionObj: questions.t2, userStatus: record.t2, resultData: { result: -1 }, markStatus: 1 })
+    ])
+  });
+  const app = createApp({ render: () => h(view, {
+    questionMap: new Map(Object.entries(questions)), userStatusRecord: record,
+    resultDataRecord: { t1: { result: 1 }, t2: { result: -1 } }, isSubmit: false,
+    onUpdateUserStatus: (status, id) => { record[id] = status; }
+  }) });
+  app.mount('#app');
+
+  const result = JSON.parse(dom.window.eval(translateScript));
+  assert.equal(result.blocked, 2);
+  assert.equal(record.t1.answers[0].answer, '');
+  assert.equal(record.t2.answers[0].answer, '');
   app.unmount();
 });
 

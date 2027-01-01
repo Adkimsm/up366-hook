@@ -74,7 +74,8 @@ final class CurrentQuestionSet {
         }
         if (!question.options.isEmpty() || question.answerText.length() > 0
                 || question.questionType == XmlQuestionPackage.TYPE_FILL_BLANK
-                || question.questionType == XmlQuestionPackage.TYPE_JUDGE) {
+                || question.questionType == XmlQuestionPackage.TYPE_JUDGE
+                || XmlQuestionPackage.isTextAnswerType(question.questionType)) {
             out.add(toItem(question));
         }
         for (QuestionModel child : question.children) collectLeaves(child, out);
@@ -151,6 +152,9 @@ final class CurrentQuestionSet {
         }
         String structured = formatStructuredBlank(value);
         if (structured != null) return structured;
+        if (XmlQuestionPackage.isTextAnswerType(item.questionType)) {
+            return formatTextAlternatives(value);
+        }
         if (item.questionType == XmlQuestionPackage.TYPE_FILL_BLANK
                 || item.questionType == XmlQuestionPackage.TYPE_JUDGE
                 || (item.questionType > 0 && item.questionType != XmlQuestionPackage.TYPE_SINGLE_CHOICE
@@ -159,6 +163,17 @@ final class CurrentQuestionSet {
         }
         if (value.indexOf(',') >= 0) return value.replace(",", " -> ");
         return AnswerFormatter.mask(value);
+    }
+
+    private static String formatTextAlternatives(String value) {
+        if (value == null || value.indexOf('|') < 0) return value == null ? "" : value;
+        String[] parts = value.split("\\|+");
+        List<String> nonEmpty = new ArrayList<>();
+        for (String part : parts) {
+            String trimmed = part.trim();
+            if (!trimmed.isEmpty()) nonEmpty.add(trimmed);
+        }
+        return nonEmpty.isEmpty() ? value : join(nonEmpty, " | ");
     }
 
     private static String formatStructuredBlank(String value) {

@@ -76,6 +76,16 @@ public final class CurrentQuestionSetTest {
                 Collections.emptyList());
         assertEquals("(1) first；(2) second/2nd", CurrentQuestionSet.answerDisplay(multiBlank));
 
+        CurrentQuestionSet.Item translate = new CurrentQuestionSet.Item("T1", "T1",
+                XmlQuestionPackage.TYPE_TRANSLATE, "翻译题",
+                "First version.||Second [option/choice].",
+                Collections.emptyList());
+        assertEquals("First version. | Second [option/choice].", CurrentQuestionSet.answerDisplay(translate));
+
+        CurrentQuestionSet.Item missingTranslate = new CurrentQuestionSet.Item("T2", "T2",
+                XmlQuestionPackage.TYPE_TRANSLATE, "无答案翻译", "", Collections.emptyList());
+        assertEquals("（无答案）", CurrentQuestionSet.answerDisplay(missingTranslate));
+
         assertEquals("___ n. 传统", CurrentQuestionSet.clean("{{1}}&nbsp;n. 传统"));
     }
 
