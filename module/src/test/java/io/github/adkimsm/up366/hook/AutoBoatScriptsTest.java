@@ -9,23 +9,24 @@ import java.nio.file.Paths;
 
 import static org.junit.Assert.assertTrue;
 
-/** Verifies AutoBoat script generation and exports exact scripts for Node/JSDOM execution. */
+/** Verifies AutoBoat script generation (v1 + v2 protocols) and exports scripts for Node/JSDOM. */
 public final class AutoBoatScriptsTest {
 
     @Test
-    public void probeScriptDetectsCocosSceneAnswerAreaAndCanvas() {
+    public void probeScriptDetectsCocosSceneV1AndV2AnswerAreaAndCanvas() {
         String probe = AutoBoatScripts.probeScript();
         assertTrue(probe.contains("window.cc"));
         assertTrue(probe.contains("getScene"));
         assertTrue(probe.contains("getComponentsInChildren"));
         assertTrue(probe.contains("_answerIndex"));
+        assertTrue(probe.contains("_question"));
         assertTrue(probe.contains("onSelect"));
         assertTrue(probe.contains("GameCanvas"));
         assertTrue(probe.contains(AutoBoatScripts.CONTROLLER_KEY));
     }
 
     @Test
-    public void startUpdateStatusAndStopScriptsCoverSkipAnimCanAnswerAndOnNext() {
+    public void startProvideUpdateStatusAndStopScriptsCoverBothProtocols() {
         AutoBoatScripts.Options opts = new AutoBoatScripts.Options(true, 100, 120, 240);
         String start = AutoBoatScripts.startScript(opts);
         assertTrue(start.contains(AutoBoatScripts.CONTROLLER_KEY));
@@ -39,8 +40,16 @@ public final class AutoBoatScriptsTest {
         assertTrue(start.contains("cannot_answer"));
         assertTrue(start.contains("onSelect"));
         assertTrue(start.contains("onNext"));
+        assertTrue(start.contains("tickV2"));
+        assertTrue(start.contains("_selectedIndex"));
+        assertTrue(start.contains("pendingLookup"));
+        assertTrue(start.contains("_wordMeaning"));
+        assertTrue(start.contains("provideAnswer"));
         assertTrue(start.contains("answerDelayMs:120"));
         assertTrue(start.contains("nextDelayMs:240"));
+
+        String provide = AutoBoatScripts.provideAnswerScript("Q1|100", 0, "ed_db");
+        assertTrue(provide.contains("c.provideAnswer(\"Q1|100\",0,\"ed_db\")"));
 
         String update = AutoBoatScripts.updateScript(new AutoBoatScripts.Options(false, 80, 50, 60));
         assertTrue(update.contains(AutoBoatScripts.CONTROLLER_KEY));

@@ -6,6 +6,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.webkit.WebView;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.lang.ref.WeakReference;
@@ -13,11 +14,14 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Standalone AutoBoat (百舸争流 / Cocos Creator 3.8 {@code regatta.up366.cn}) controller.
- * Locates the active Cocos WebView, injects {@link AutoBoatScripts}, and polls lightweight status
+ * Locates the active Cocos WebView, injects {@link AutoBoatScripts}, bridges offline
+ * {@link RegattaDictionary} lookups for server-graded v2 questions, and polls lightweight status
  * for the injected panel.
  */
 final class AutoBoat {
@@ -26,8 +30,15 @@ final class AutoBoat {
     }
 
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
+    private static final ExecutorService DICT_WORKER = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "up366-autoboat-dict");
+        t.setDaemon(true);
+        return t;
+    });
+
     private static final int MAX_TRACKED = 8;
-    private static final long POLL_MS = 500L;
+    private static final long POLL_V2_MS = 150L;
+    private static final long POLL_IDLE_MS = 400L;
 
     private static final List<WeakReference<WebView>> TRACKED =
             Collections.synchronizedList(new ArrayList<>());
@@ -37,6 +48,7 @@ final class AutoBoat {
     private static int generation;
 
     private static volatile boolean lastInArea;
+    private static volatile String lastProtocol = "";
     private static volatile int lastAnswered;
     private static volatile int lastCorrect;
     private static volatile int lastWrong;
@@ -96,29 +108,35 @@ final class AutoBoat {
         }
         InjectedUi.refreshAutoBoatState();
 
-        resolveTarget(activity, (webView, hasAreaHint) -> {
+        resolveTarget(activity, probe -> {
             if (gen != generation) {
                 deliver(callback, "{\"reason\":\"superseded\"}");
                 return;
             }
-            if (webView == null) {
+            if (probe == null || probe.webView == null) {
                 starting = false;
                 InjectedUi.refreshAutoBoatState();
                 deliver(callback, "{\"error\":\"no_webview\"}");
                 return;
             }
+            WebView webView = probe.webView;
             Context context = webView.getContext();
             AutoBoatScripts.Options options = optionsFor(context);
             Run run = new Run(webView, gen);
             active = run;
             starting = false;
-            lastInArea = hasAreaHint;
+            lastInArea = probe.hasArea;
+            lastProtocol = probe.protocol;
             lastAnswered = 0;
             lastCorrect = 0;
             lastWrong = 0;
             lastSkipped = 0;
             LogSink.event("auto_boat_start",
-                    "has_area", Boolean.toString(hasAreaHint),
+                    "has_area", Boolean.toString(probe.hasArea),
+                    "protocol", probe.protocol,
+                    "has_cc", Boolean.toString(probe.hasCc),
+                    "has_scene", Boolean.toString(probe.hasScene),
+                    "has_canvas", Boolean.toString(probe.hasCanvas),
                     "skip_anim", Boolean.toString(options.skipAnim),
                     "accuracy", Integer.toString(options.accuracy),
                     "answer_delay_ms", Integer.toString(options.answerDelayMs),
@@ -126,9 +144,9 @@ final class AutoBoat {
 
             evaluate(webView, AutoBoatScripts.startScript(options), json -> {
                 if (gen != generation || run.stopped.get()) return;
-                updateCountersFromJson(json);
+                handlePageSnapshot(run, json);
                 InjectedUi.refreshAutoBoatState();
-                deliver(callback, json);
+                deliver(callback, sanitizeForUi(json));
                 schedulePoll(run);
             });
         });
@@ -154,7 +172,7 @@ final class AutoBoat {
         Run run = active;
         if (run == null || run.stopped.get() || context == null) return;
         evaluate(run.webView, AutoBoatScripts.updateScript(optionsFor(context)), json -> {
-            updateCountersFromJson(json);
+            handlePageSnapshot(run, json);
             InjectedUi.refreshAutoBoatState();
         });
     }
@@ -165,22 +183,23 @@ final class AutoBoat {
         evaluate(run.webView, AutoBoatScripts.stopScript(), json -> {
             updateCountersFromJson(json);
             LogSink.event("auto_boat_stop",
+                    "protocol", lastProtocol,
                     "answered", Integer.toString(lastAnswered),
                     "correct", Integer.toString(lastCorrect),
                     "wrong", Integer.toString(lastWrong),
                     "skipped", Integer.toString(lastSkipped));
             InjectedUi.refreshAutoBoatState();
-            deliver(callback, json);
+            deliver(callback, sanitizeForUi(json));
         });
     }
 
     private static void schedulePoll(final Run run) {
+        long delay = (lastInArea && "v2".equals(lastProtocol)) ? POLL_V2_MS : POLL_IDLE_MS;
         MAIN.postDelayed(() -> {
             if (run.stopped.get() || run.gen != generation) return;
             evaluate(run.webView, AutoBoatScripts.statusScript(), json -> {
                 if (run.stopped.get() || run.gen != generation) return;
                 if (json == null || json.contains("\"error\":\"evaluate_failed\"")) {
-                    // WebView detached or destroyed; stop quietly.
                     run.stopped.set(true);
                     if (active == run) active = null;
                     InjectedUi.refreshAutoBoatState();
@@ -189,37 +208,104 @@ final class AutoBoat {
                 try {
                     JSONObject obj = new JSONObject(json);
                     if (!obj.optBoolean("installed", false)) {
-                        // Page reloaded inside the same WebView: re-arm automatically if still running.
                         Context ctx = run.webView.getContext();
                         evaluate(run.webView, AutoBoatScripts.startScript(optionsFor(ctx)),
                                 restarted -> {
-                                    updateCountersFromJson(restarted);
+                                    handlePageSnapshot(run, restarted);
                                     InjectedUi.refreshAutoBoatState();
                                     schedulePoll(run);
                                 });
                         return;
                     }
-                    updateCountersFromJson(json);
+                    handlePageSnapshot(run, json);
                     InjectedUi.refreshAutoBoatState();
                 } catch (Throwable ignored) {
                     // Malformed poll result must not crash the loop.
                 }
                 schedulePoll(run);
             });
-        }, POLL_MS);
+        }, delay);
+    }
+
+    private static void handlePageSnapshot(final Run run, String json) {
+        if (json == null || json.isEmpty()) return;
+        try {
+            JSONObject obj = new JSONObject(json);
+            updateCountersFromObject(obj);
+
+            JSONObject learned = obj.optJSONObject("lastLearned");
+            if (learned != null) {
+                RegattaDictionary.learn(
+                        learned.optString("word", ""),
+                        learned.optString("meaning", ""));
+            }
+
+            JSONObject pending = obj.optJSONObject("pendingLookup");
+            if (pending != null) {
+                final String qid = pending.optString("qid", "");
+                if (!qid.isEmpty() && !qid.equals(run.inFlightQid)) {
+                    run.inFlightQid = qid;
+                    final String questionText = pending.optString("questionText", "");
+                    final List<String> options = new ArrayList<>();
+                    JSONArray optArr = pending.optJSONArray("options");
+                    if (optArr != null) {
+                        for (int i = 0; i < optArr.length(); i++) {
+                            options.add(optArr.optString(i, ""));
+                        }
+                    }
+                    final Context appCtx = run.webView.getContext().getApplicationContext();
+                    DICT_WORKER.execute(() -> {
+                        RegattaDictionary.MatchResult match =
+                                RegattaDictionary.resolve(appCtx, questionText, options);
+                        MAIN.post(() -> {
+                            if (run.stopped.get() || run.gen != generation) return;
+                            evaluate(run.webView,
+                                    AutoBoatScripts.provideAnswerScript(
+                                            qid, match.index, match.source),
+                                    after -> {
+                                        if (qid.equals(run.inFlightQid)) run.inFlightQid = "";
+                                        if (!run.stopped.get() && run.gen == generation) {
+                                            handlePageSnapshot(run, after);
+                                            InjectedUi.refreshAutoBoatState();
+                                        }
+                                    });
+                        });
+                    });
+                }
+            }
+        } catch (Throwable ignored) {
+            // Keep prior state on parse failure.
+        }
     }
 
     private static void updateCountersFromJson(String json) {
         if (json == null || json.isEmpty()) return;
         try {
-            JSONObject obj = new JSONObject(json);
-            if (obj.has("inArea")) lastInArea = obj.optBoolean("inArea", lastInArea);
-            if (obj.has("answered")) lastAnswered = obj.optInt("answered", lastAnswered);
-            if (obj.has("correct")) lastCorrect = obj.optInt("correct", lastCorrect);
-            if (obj.has("wrong")) lastWrong = obj.optInt("wrong", lastWrong);
-            if (obj.has("skipped")) lastSkipped = obj.optInt("skipped", lastSkipped);
+            updateCountersFromObject(new JSONObject(json));
         } catch (Throwable ignored) {
             // Keep prior stats on parse failure.
+        }
+    }
+
+    private static void updateCountersFromObject(JSONObject obj) {
+        if (obj.has("inArea")) lastInArea = obj.optBoolean("inArea", lastInArea);
+        if (obj.has("protocol")) lastProtocol = obj.optString("protocol", lastProtocol);
+        if (obj.has("answered")) lastAnswered = obj.optInt("answered", lastAnswered);
+        if (obj.has("correct")) lastCorrect = obj.optInt("correct", lastCorrect);
+        if (obj.has("wrong")) lastWrong = obj.optInt("wrong", lastWrong);
+        if (obj.has("skipped")) lastSkipped = obj.optInt("skipped", lastSkipped);
+    }
+
+    /** Strips question/meaning payloads before returning status JSON to UI logs. */
+    private static String sanitizeForUi(String json) {
+        if (json == null || json.isEmpty()) return json;
+        try {
+            JSONObject obj = new JSONObject(json);
+            obj.remove("pendingLookup");
+            obj.remove("lastLearned");
+            return obj.toString();
+        } catch (Throwable ignored) {
+            return json;
         }
     }
 
@@ -233,28 +319,45 @@ final class AutoBoat {
         );
     }
 
+    private static final class ProbeMatch {
+        final WebView webView;
+        final boolean hasArea;
+        final String protocol;
+        final boolean hasCc;
+        final boolean hasScene;
+        final boolean hasCanvas;
+
+        ProbeMatch(WebView webView, boolean hasArea, String protocol,
+                   boolean hasCc, boolean hasScene, boolean hasCanvas) {
+            this.webView = webView;
+            this.hasArea = hasArea;
+            this.protocol = protocol;
+            this.hasCc = hasCc;
+            this.hasScene = hasScene;
+            this.hasCanvas = hasCanvas;
+        }
+    }
+
     private interface TargetCallback {
-        void onTarget(WebView webView, boolean hasAreaHint);
+        void onTarget(ProbeMatch match);
     }
 
     private static void resolveTarget(final Activity activity, final TargetCallback callback) {
         MAIN.post(() -> {
             List<WebView> candidates = collectCandidates(activity);
             if (candidates.isEmpty()) {
-                callback.onTarget(null, false);
+                callback.onTarget(null);
                 return;
             }
             int[] bestScore = {Integer.MIN_VALUE};
-            WebView[] bestView = {null};
-            boolean[] bestHasArea = {false};
-            probeNext(candidates, 0, bestScore, bestView, bestHasArea,
-                    () -> callback.onTarget(bestView[0], bestHasArea[0]));
+            ProbeMatch[] bestMatch = {null};
+            probeNext(candidates, 0, bestScore, bestMatch, () -> callback.onTarget(bestMatch[0]));
         });
     }
 
     private static void probeNext(final List<WebView> candidates, final int index,
-                                  final int[] bestScore, final WebView[] bestView,
-                                  final boolean[] bestHasArea, final Runnable done) {
+                                  final int[] bestScore, final ProbeMatch[] bestMatch,
+                                  final Runnable done) {
         if (index >= candidates.size()) {
             done.run();
             return;
@@ -264,7 +367,7 @@ final class AutoBoat {
         final Runnable timeout = () -> {
             if (settled.compareAndSet(false, true)) {
                 LogSink.event("auto_boat_probe_timeout", "index", Integer.toString(index));
-                probeNext(candidates, index + 1, bestScore, bestView, bestHasArea, done);
+                probeNext(candidates, index + 1, bestScore, bestMatch, done);
             }
         };
         MAIN.postDelayed(timeout, 600L);
@@ -277,18 +380,23 @@ final class AutoBoat {
                     int score = scoreProbe(probed, webView);
                     if (score > bestScore[0]) {
                         bestScore[0] = score;
-                        bestView[0] = webView;
-                        bestHasArea[0] = probed.optBoolean("hasArea");
+                        bestMatch[0] = new ProbeMatch(
+                                webView,
+                                probed.optBoolean("hasArea"),
+                                probed.optString("protocol", ""),
+                                probed.optBoolean("hasCc"),
+                                probed.optBoolean("hasScene"),
+                                probed.optBoolean("hasCanvas"));
                     }
                 } catch (Throwable ignored) {
                     // Ignore unreadable candidate.
                 }
-                probeNext(candidates, index + 1, bestScore, bestView, bestHasArea, done);
+                probeNext(candidates, index + 1, bestScore, bestMatch, done);
             });
         } catch (Throwable ignored) {
             if (settled.compareAndSet(false, true)) {
                 MAIN.removeCallbacks(timeout);
-                probeNext(candidates, index + 1, bestScore, bestView, bestHasArea, done);
+                probeNext(candidates, index + 1, bestScore, bestMatch, done);
             }
         }
     }
@@ -354,6 +462,7 @@ final class AutoBoat {
         final WebView webView;
         final int gen;
         final AtomicBoolean stopped = new AtomicBoolean(false);
+        volatile String inFlightQid = "";
 
         Run(WebView webView, int gen) {
             this.webView = webView;
