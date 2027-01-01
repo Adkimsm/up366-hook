@@ -138,6 +138,7 @@ final class WebViewRecorder {
                 // Registered regardless of the logging toggles so the read-only developer tools
                 // always target the last loaded local practice page.
                 PageDevTools.register(webView, url);
+                WordPk.onWebViewSeen(webView, url);
             }
             if ("page_started".equals(event) && url.startsWith("file://")) {
                 // Installed before the page's own scripts run, so its captured timer references are

@@ -47,8 +47,6 @@ final class OkHttpRecorder {
     }
 
     private static void inject(Object builder) {
-        Context current = context;
-        if (current == null || !Config.enabled(current, Config.NETWORK)) return;
         synchronized (INJECTED_BUILDERS) {
             if (INJECTED_BUILDERS.containsKey(builder)) return;
             INJECTED_BUILDERS.put(builder, Boolean.TRUE);
@@ -62,7 +60,10 @@ final class OkHttpRecorder {
             );
             Method add = builder.getClass().getMethod("addInterceptor", interceptor);
             add.invoke(builder, proxy);
-            LogSink.event("okhttp_interceptor_added", "builder", builder.getClass().getName());
+            Context current = context;
+            if (current != null && Config.enabled(current, Config.NETWORK)) {
+                LogSink.event("okhttp_interceptor_added", "builder", builder.getClass().getName());
+            }
         } catch (Throwable error) {
             LogSink.error("add_okhttp_interceptor", error);
         }
@@ -81,16 +82,19 @@ final class OkHttpRecorder {
             }
             Object chain = args[0];
             Object request = callNoArg(chain, "request");
-            logRequest(request);
+            Context current = context;
+            boolean logNetwork = current != null && Config.enabled(current, Config.NETWORK);
+            if (logNetwork) logRequest(request);
             captureSubmitBody(request);
+            request = WordPkSubmitDisguise.maybeRewriteRequest(classLoader, current, request);
             Object response;
             try {
                 response = callOneArg(chain, "proceed", request);
             } catch (Throwable error) {
-                LogSink.error("okhttp_request_failed", error);
+                if (logNetwork) LogSink.error("okhttp_request_failed", error);
                 throw error;
             }
-            logResponse(response);
+            if (logNetwork) logResponse(response);
             return response;
         }
     }
@@ -178,7 +182,7 @@ final class OkHttpRecorder {
         }
     }
 
-    private static byte[] readBodyBytes(Object body) {
+    static byte[] readBodyBytes(Object body) {
         try {
             Object oneShot = callNoArg(body, "isOneShot");
             if (Boolean.TRUE.equals(oneShot)) return null;
@@ -292,7 +296,7 @@ final class OkHttpRecorder {
         return result.toString();
     }
 
-    private static Object callNoArg(Object target, String name) throws Exception {
+    static Object callNoArg(Object target, String name) throws Exception {
         Method method = target.getClass().getMethod(name);
         return method.invoke(target);
     }
@@ -303,7 +307,7 @@ final class OkHttpRecorder {
         return method.invoke(target, argument);
     }
 
-    private static Method findOneArg(Class<?> type, String name, Class<?> argumentType) {
+    static Method findOneArg(Class<?> type, String name, Class<?> argumentType) {
         for (Method method : type.getMethods()) {
             if (!method.getName().equals(name) || method.getParameterTypes().length != 1) continue;
             if (method.getParameterTypes()[0].isAssignableFrom(argumentType)) return method;

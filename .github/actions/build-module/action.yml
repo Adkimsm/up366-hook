@@ -40,7 +40,7 @@ runs:
       run: |
         ./gradlew :module:testDebugUnitTest -PskipSampleTests
         npm ci --prefix module/src/test/js --ignore-scripts --no-audit --no-fund
-        node --test module/src/test/js/common-answer.test.cjs
+        node --test module/src/test/js/common-answer.test.cjs module/src/test/js/word-pk.test.cjs
 
     - name: Build signed module APK
       shell: bash

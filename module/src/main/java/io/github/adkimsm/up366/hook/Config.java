@@ -28,6 +28,7 @@ final class Config {
     static final String AUTO_FILL = "auto_fill";
     static final String AUTO_ADVANCE = "auto_advance";
     static final String SUBMIT_DISGUISE = "submit_disguise";
+    static final String WORD_PK = "word_pk";
 
     /** Int-valued preference (not a boolean toggle): index into {@link SpeedProfile#LEVELS}. */
     static final String SPEED_PROFILE = "speed_profile";
@@ -37,6 +38,16 @@ final class Config {
 
     /** Preset disguise totals in minutes; the panel cycles through them. */
     static final int[] DISGUISE_TARGET_PRESETS = {0, 15, 20, 30};
+
+    /** Independent Word PK preferences (not tied to question packages or listening speed). */
+    static final String WORD_PK_SKIP_ANIM = "word_pk_skip_anim";
+    static final String WORD_PK_ACCURACY = "word_pk_accuracy";
+    static final String WORD_PK_INTERVAL_MS = "word_pk_interval_ms";
+    static final String WORD_PK_TIME_SEC = "word_pk_time_sec";
+
+    static final int[] WORD_PK_ACCURACY_PRESETS = {100, 95, 90, 80};
+    static final int[] WORD_PK_INTERVAL_PRESETS = {0, 50, 150, 300, 500};
+    static final int[] WORD_PK_TIME_PRESETS = {0, 60, 120, 180};
 
     /** Persistent UI preference (not a functional hook toggle) for the floating button. */
     static final String HIDE_FLOATING = "hide_floating";
@@ -51,7 +62,7 @@ final class Config {
 
     static final String[] KEYS = {
             ACTIVITY, NETWORK, WEBVIEW, PROBE, BRIDGE, QUESTION_METADATA, ANSWER_INDEX, INJECT_UI,
-            LOG_FILE, LOG_RAW_BRIDGE, AUTO_FILL, AUTO_ADVANCE, SUBMIT_DISGUISE
+            LOG_FILE, LOG_RAW_BRIDGE, AUTO_FILL, AUTO_ADVANCE, SUBMIT_DISGUISE, WORD_PK
     };
 
     private static final Object LOCK = new Object();
@@ -208,6 +219,107 @@ final class Config {
                 .edit().putInt(SPEED_PROFILE, safe).apply();
         LogSink.event("config_updated", "key", SPEED_PROFILE, "value", Integer.toString(safe),
                 "status", "ok");
+    }
+
+    static boolean wordPkSkipAnim(Context context) {
+        if (context == null) return true;
+        try {
+            return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                    .getBoolean(WORD_PK_SKIP_ANIM, true);
+        } catch (Throwable ignored) {
+            return true;
+        }
+    }
+
+    static void setWordPkSkipAnim(Context context, boolean enabled) {
+        if (context == null) return;
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .edit().putBoolean(WORD_PK_SKIP_ANIM, enabled).apply();
+        LogSink.event("config_updated", "key", WORD_PK_SKIP_ANIM,
+                "value", Boolean.toString(enabled), "status", "ok");
+    }
+
+    static int wordPkAccuracy(Context context) {
+        if (context == null) return 100;
+        try {
+            int value = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                    .getInt(WORD_PK_ACCURACY, 100);
+            return Math.max(0, Math.min(100, value));
+        } catch (Throwable ignored) {
+            return 100;
+        }
+    }
+
+    static void setWordPkAccuracy(Context context, int accuracy) {
+        if (context == null) return;
+        int safe = Math.max(0, Math.min(100, accuracy));
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .edit().putInt(WORD_PK_ACCURACY, safe).apply();
+        LogSink.event("config_updated", "key", WORD_PK_ACCURACY,
+                "value", Integer.toString(safe), "status", "ok");
+    }
+
+    static int nextWordPkAccuracy(int current) {
+        for (int i = 0; i < WORD_PK_ACCURACY_PRESETS.length; i++) {
+            if (WORD_PK_ACCURACY_PRESETS[i] == current) {
+                return WORD_PK_ACCURACY_PRESETS[(i + 1) % WORD_PK_ACCURACY_PRESETS.length];
+            }
+        }
+        return WORD_PK_ACCURACY_PRESETS[0];
+    }
+
+    static int wordPkIntervalMs(Context context) {
+        if (context == null) return 50;
+        try {
+            int value = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                    .getInt(WORD_PK_INTERVAL_MS, 50);
+            return Math.max(0, Math.min(5000, value));
+        } catch (Throwable ignored) {
+            return 50;
+        }
+    }
+
+    static void setWordPkIntervalMs(Context context, int intervalMs) {
+        if (context == null) return;
+        int safe = Math.max(0, Math.min(5000, intervalMs));
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .edit().putInt(WORD_PK_INTERVAL_MS, safe).apply();
+        LogSink.event("config_updated", "key", WORD_PK_INTERVAL_MS,
+                "value", Integer.toString(safe), "status", "ok");
+    }
+
+    static int nextWordPkIntervalMs(int current) {
+        for (int preset : WORD_PK_INTERVAL_PRESETS) {
+            if (preset > current) return preset;
+        }
+        return WORD_PK_INTERVAL_PRESETS[0];
+    }
+
+    static int wordPkTimeSec(Context context) {
+        if (context == null) return 0;
+        try {
+            int value = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                    .getInt(WORD_PK_TIME_SEC, 0);
+            return Math.max(0, Math.min(3600, value));
+        } catch (Throwable ignored) {
+            return 0;
+        }
+    }
+
+    static void setWordPkTimeSec(Context context, int seconds) {
+        if (context == null) return;
+        int safe = Math.max(0, Math.min(3600, seconds));
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .edit().putInt(WORD_PK_TIME_SEC, safe).apply();
+        LogSink.event("config_updated", "key", WORD_PK_TIME_SEC,
+                "value", Integer.toString(safe), "status", "ok");
+    }
+
+    static int nextWordPkTimeSec(int current) {
+        for (int preset : WORD_PK_TIME_PRESETS) {
+            if (preset > current) return preset;
+        }
+        return WORD_PK_TIME_PRESETS[0];
     }
 
     static boolean isKnownKey(String key) {

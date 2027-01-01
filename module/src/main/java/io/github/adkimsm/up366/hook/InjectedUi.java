@@ -127,6 +127,16 @@ final class InjectedUi {
         });
     }
 
+    static void refreshWordPkState() {
+        MAIN.post(() -> {
+            synchronized (ATTACHED) {
+                for (Root root : ATTACHED.values()) {
+                    root.syncWordPkViews();
+                }
+            }
+        });
+    }
+
     private static ViewGroup decor(Activity activity) {
         try {
             View decor = activity.getWindow().getDecorView();
@@ -206,6 +216,23 @@ final class InjectedUi {
         return "伪装时长：" + (minutes <= 0 ? "自动" : minutes + " 分钟") + "（点击切换）";
     }
 
+    private static String wordPkSkipLabel(Context context) {
+        return "跳过动画：" + (Config.wordPkSkipAnim(context) ? "开" : "关");
+    }
+
+    private static String wordPkIntervalLabel(Context context) {
+        return "间隔：" + Config.wordPkIntervalMs(context) + "ms";
+    }
+
+    private static String wordPkAccuracyLabel(Context context) {
+        return "正确率：" + Config.wordPkAccuracy(context) + "%";
+    }
+
+    private static String wordPkTimeLabel(Context context) {
+        int sec = Config.wordPkTimeSec(context);
+        return "PK 伪装用时：" + (sec <= 0 ? "自动（2.5~4s/词）" : sec + " 秒") + "（点击切换）";
+    }
+
     /** Compact flag label for the two-column switch grid. */
     private static String flagShortLabel(String key) {
         if (Config.ACTIVITY.equals(key)) return "Activity 生命周期";
@@ -221,6 +248,7 @@ final class InjectedUi {
         if (Config.AUTO_FILL.equals(key)) return "自动填答";
         if (Config.AUTO_ADVANCE.equals(key)) return "自动听音交卷";
         if (Config.SUBMIT_DISGUISE.equals(key)) return "提交时间伪装";
+        if (Config.WORD_PK.equals(key)) return "单词 PK 跳过";
         return key;
     }
 
@@ -307,6 +335,9 @@ final class InjectedUi {
         TextView devOutput;
         TextView automationOutput;
         ScrollView automationScroll;
+        Button hotWordPkButton;
+        Button wordPkToggleButton;
+        TextView wordPkStatus;
         EditText traceInput;
         TextView traceResult;
         String lastDevDump = "";
@@ -477,29 +508,39 @@ final class InjectedUi {
             return header;
         }
 
-        /** Hot actions stay visible on every tab so an exam run needs no page switching. */
+        /** Hot actions stay visible on every tab so an exam or PK run needs no page switching. */
         private View buildHotActions(Context context) {
             LinearLayout row = new LinearLayout(context);
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setPadding(dp(context, 10), dp(context, 8), dp(context, 10), dp(context, 6));
 
-            Button fill = styledButton(context, "一键填答", palette.accent, palette.accentText, 13);
+            Button fill = hotButton(context, "一键填答", palette.accent, palette.accentText);
             fill.setOnClickListener(view -> runAutoFill());
-            Button advance = styledButton(context, "快进听音", palette.accent, palette.accentText, 13);
+            Button advance = hotButton(context, "快进听音", palette.accent, palette.accentText);
             advance.setOnClickListener(view -> runAutoAdvance());
-            Button stop = styledButton(context, "停止快进", palette.secondary, palette.dangerText, 13);
+            Button stop = hotButton(context, "停止快进", palette.secondary, palette.dangerText);
             stop.setOnClickListener(view -> stopAutoAdvance());
+            hotWordPkButton = hotButton(context, "单词 PK", palette.accent, palette.accentText);
+            hotWordPkButton.setOnClickListener(view -> toggleWordPk());
 
             row.addView(fill, hotParams(context, 0));
             row.addView(advance, hotParams(context, 1));
             row.addView(stop, hotParams(context, 2));
+            row.addView(hotWordPkButton, hotParams(context, 3));
             return row;
+        }
+
+        private Button hotButton(Context context, String label, int background, int textColor) {
+            Button view = styledButton(context, label, background, textColor, 12);
+            view.setPadding(dp(context, 4), dp(context, 6), dp(context, 4), dp(context, 6));
+            view.setSingleLine(true);
+            return view;
         }
 
         private LinearLayout.LayoutParams hotParams(Context context, int index) {
             LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
-                    0, dp(context, 40), 1f);
-            params.setMargins(index == 0 ? 0 : dp(context, 6), 0, 0, 0);
+                    0, dp(context, 38), 1f);
+            params.setMargins(index == 0 ? 0 : dp(context, 4), 0, 0, 0);
             return params;
         }
 
@@ -627,6 +668,47 @@ final class InjectedUi {
             });
             content.addView(disguise, fullWidth(context));
 
+            content.addView(caption(context, "单词 PK（独立功能，不依赖题库）"));
+            wordPkStatus = text(context, 11, palette.secondaryText, WordPk.statusLine());
+            content.addView(wordPkStatus);
+
+            wordPkToggleButton = smallButton(context, "开始单词 PK");
+            wordPkToggleButton.setOnClickListener(view -> toggleWordPk());
+            Button wordPkSkip = smallButton(context, wordPkSkipLabel(activity));
+            wordPkSkip.setOnClickListener(view -> {
+                boolean next = !Config.wordPkSkipAnim(activity);
+                Config.setWordPkSkipAnim(activity, next);
+                wordPkSkip.setText(wordPkSkipLabel(activity));
+                WordPk.updateConfigIfRunning(activity);
+                Toast.makeText(activity, wordPkSkipLabel(activity), Toast.LENGTH_SHORT).show();
+            });
+            content.addView(buttonPair(context, wordPkToggleButton, wordPkSkip));
+
+            Button wordPkInterval = smallButton(context, wordPkIntervalLabel(activity));
+            wordPkInterval.setOnClickListener(view -> {
+                int next = Config.nextWordPkIntervalMs(Config.wordPkIntervalMs(activity));
+                Config.setWordPkIntervalMs(activity, next);
+                wordPkInterval.setText(wordPkIntervalLabel(activity));
+                WordPk.updateConfigIfRunning(activity);
+            });
+            Button wordPkAccuracy = smallButton(context, wordPkAccuracyLabel(activity));
+            wordPkAccuracy.setOnClickListener(view -> {
+                int next = Config.nextWordPkAccuracy(Config.wordPkAccuracy(activity));
+                Config.setWordPkAccuracy(activity, next);
+                wordPkAccuracy.setText(wordPkAccuracyLabel(activity));
+                WordPk.updateConfigIfRunning(activity);
+            });
+            content.addView(buttonPair(context, wordPkInterval, wordPkAccuracy));
+
+            Button wordPkTime = smallButton(context, wordPkTimeLabel(activity));
+            wordPkTime.setOnClickListener(view -> {
+                int next = Config.nextWordPkTimeSec(Config.wordPkTimeSec(activity));
+                Config.setWordPkTimeSec(activity, next);
+                wordPkTime.setText(wordPkTimeLabel(activity));
+                WordPk.updateConfigIfRunning(activity);
+            });
+            content.addView(wordPkTime, fullWidth(context));
+
             content.addView(caption(context, "自动化日志"));
             automationOutput = text(context, 11, palette.primaryText, "（未执行）");
             automationOutput.setTextIsSelectable(true);
@@ -651,7 +733,8 @@ final class InjectedUi {
                     new String[]{Config.QUESTION_METADATA, Config.ANSWER_INDEX, Config.INJECT_UI,
                             Config.LOG_FILE, Config.LOG_RAW_BRIDGE}));
             content.addView(flagGroup(context, "自动化（高风险）",
-                    new String[]{Config.AUTO_FILL, Config.AUTO_ADVANCE, Config.SUBMIT_DISGUISE}));
+                    new String[]{Config.AUTO_FILL, Config.AUTO_ADVANCE,
+                            Config.SUBMIT_DISGUISE, Config.WORD_PK}));
             content.addView(text(context, 11, palette.secondaryText,
                     "开关就地生效；完整说明见 README。"));
             return content;
@@ -909,6 +992,45 @@ final class InjectedUi {
             }
         }
 
+        private void toggleWordPk() {
+            if (WordPk.isRunning()) {
+                appendAutomation("word_pk: 正在停止…");
+                WordPk.stop(json -> {
+                    appendAutomation("word_pk stop: " + compactJson(json));
+                    syncWordPkViews();
+                });
+                return;
+            }
+            if (!Config.enabled(activity, Config.WORD_PK)) {
+                Toast.makeText(activity, "请先在“开关”里打开：单词 PK 跳过", Toast.LENGTH_LONG).show();
+                return;
+            }
+            appendAutomation("word_pk: 启动中（支持选择题与拼写 PK，准备页也可提前启动）…");
+            WordPk.start(activity, json -> {
+                appendAutomation("word_pk: " + compactJson(json));
+                syncWordPkViews();
+                LogSink.diagnostic("panel_word_pk", Trace.newTraceId(), Trace.newRequestId(),
+                        "ok", "", 0, "result", LogSink.limit(LogSink.redact(json), 200));
+            });
+        }
+
+        void syncWordPkViews() {
+            boolean running = WordPk.isRunning();
+            if (hotWordPkButton != null) {
+                hotWordPkButton.setText(running ? "停 PK" : "单词 PK");
+                hotWordPkButton.setBackground(pressedBackground(
+                        running ? palette.secondary : palette.accent, dp(activity, 8)));
+                hotWordPkButton.setTextColor(running ? palette.dangerText : palette.accentText);
+            }
+            if (wordPkToggleButton != null) {
+                wordPkToggleButton.setText(running ? "停止单词 PK" : "开始单词 PK");
+                wordPkToggleButton.setTextColor(running ? palette.dangerText : palette.primaryText);
+            }
+            if (wordPkStatus != null) {
+                wordPkStatus.setText(WordPk.statusLine());
+            }
+        }
+
         /** Appends one timestamped automation line; the two actions no longer overwrite each other. */
         private void appendAutomation(String text) {
             String line = "[" + DateFormat.format("HH:mm:ss", System.currentTimeMillis())
@@ -1086,6 +1208,7 @@ final class InjectedUi {
                     addVersions(versionSection, versions);
                     diagnostics.setText(diagnosticsText);
                     logStatus.setText(logText);
+                    syncWordPkViews();
                 });
             });
         }
