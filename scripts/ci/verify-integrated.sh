@@ -126,12 +126,22 @@ integrated_digest=$(sha256sum "$integrated")
 module_version_name=$(pkg_field "$module_package_line" versionName)
 module_version_code=$(pkg_field "$module_package_line" versionCode)
 
+case "$level" in
+  0) level_label='None' ;;
+  1) level_label='Basic' ;;
+  2) level_label='High' ;;
+  3) level_label='Extreme' ;;
+  4) level_label='Seccomp' ;;
+  5) level_label='Stealth' ;;
+  *) level_label="Lv$level" ;;
+esac
+
 {
   echo "### 集成客户端校验通过"
   echo
   echo "- 客户端：$(field "$client_config" release) · $expected_version_name ($expected_version_code)"
   echo "- 模块：$module_version_name ($module_version_code) · $module_package"
-  echo "- NPatch：$npatch_version ($npatch_build) · 集成模式 · High"
+  echo "- NPatch：$npatch_version ($npatch_build) · 集成模式 · $level_label"
   echo "- APK SHA-256: \`${integrated_digest%% *}\`"
   echo "- 签名证书 SHA-256: \`$signer\`"
 } | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"

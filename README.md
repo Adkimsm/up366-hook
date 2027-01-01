@@ -64,7 +64,7 @@
 
 1. 运行模块测试，编译、签名并验证本次分支的模块；
 2. 从官网 CDN 下载 [固定版本客户端](config/up366.json)，校验大小、SHA-256、签名证书、包名和版本；
-3. 使用 [固定版本 NPatch CLI](config/npatch.json) 将模块内置到客户端：集成模式、NPatch 默认签名、High 签名校验，保持包名 / 应用名称 / 版本号 / targetSdk 不变；
+3. 使用 [固定版本 NPatch CLI](config/npatch.json) 将模块内置到客户端：集成模式、NPatch 默认签名、Extreme 签名校验，保持包名 / 应用名称 / 版本号 / targetSdk 不变；
 4. 校验集成 APK 的签名、NPatch 配置、嵌入模块哈希和嵌入原包哈希；
 5. 删除临时原包和中间文件，只上传集成产物。
 
