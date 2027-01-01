@@ -60,13 +60,20 @@
 
 ### 手动构建集成客户端
 
-在 **Actions → Build integrated client → Run workflow** 选择分支并运行。工作流会在一次任务中：
+在 **Actions → Build integrated client → Run workflow** 选择分支和参数后运行：
 
-1. 运行模块测试，编译、签名并验证本次分支的模块；
-2. 从官网 CDN 下载 [固定版本客户端](config/up366.json)，校验大小、SHA-256、签名证书、包名和版本；
-3. 使用 [固定版本 NPatch CLI](config/npatch.json) 将模块内置到客户端：集成模式、NPatch 默认签名、Extreme 签名校验，保持包名 / 应用名称 / 版本号 / targetSdk 不变；
+- `module_source`：
+  - `release`（默认）：直接从 `Adkimsm/up366-hook` 最新 Release（或由 `module_tag` 指定的 tag，如 `v0.5.0`）拉取已签名的 `module-release.apk`，跳过模块测试与编译，**无需配置发布签名 Secrets**（Fork 仓库也可直接运行）；
+  - `build`：对当前分支运行模块测试、编译并使用第 6 节的发布签名 Secrets 签名独立模块。
+- `module_tag`（可选）：`module_source=release` 时指定要拉取的 Release tag，留空默认拉取最新正式 Release。
+
+工作流会在一次任务中：
+
+1. 获取并校验独立模块 APK（`release` 模式校验 Release 资产摘要、APK 签名、包名且非 debuggable；`build` 模式跑单测并签名构建）；
+2. 优先从 GitHub Actions 缓存恢复 [固定版本客户端](config/up366.json)，未命中或校验失败时从官网 CDN 下载并存入缓存；**即使命中缓存，每次仍会完整校验**大小、SHA-256、签名证书、包名和版本；
+3. 优先从 GitHub Actions 缓存恢复 [固定版本 NPatch CLI](config/npatch.json)（命中后同样校验 SHA-256，未命中则下载并缓存），将模块内置到客户端：集成模式、NPatch 默认签名、Extreme 签名校验，保持包名 / 应用名称 / 版本号 / targetSdk 不变；
 4. 校验集成 APK 的签名、NPatch 配置、嵌入模块哈希和嵌入原包哈希；
-5. 删除临时原包和中间文件，只上传集成产物。
+5. 只上传集成产物到 Artifact（原版客户端与 NPatch CLI 仅保存在仓库私有 Actions Cache 中，按配置版本与 SHA-256 精确匹配，不随代码仓库或 Artifact 分发）。
 
 Artifact 包含：
 
@@ -76,7 +83,7 @@ up366-<客户端版本>-module-<模块版本>-npatch.apk.sha256
 build-info.json
 ```
 
-`build-info.json` 记录模块提交、模块版本、客户端和 NPatch 的固定配置。Artifact 保留 7 天。
+`build-info.json` 记录模块来源（`release` / `build`）、版本、提交与 SHA-256（`release` 模式还包含 Release 仓库、tag 与链接），以及客户端和 NPatch 的固定配置。Artifact 保留 7 天。
 
 集成版的使用限制：
 
@@ -85,7 +92,7 @@ build-info.json
 - NPatch `1.1.0` 会把集成版 `minSdk` 提升到 28，因此仅支持 Android 9 及以上。
 - NPatch 默认证书是公开的，只适合个人 sideload；如需分发，应改用自建证书。
 - 输出框架日志保持 NPatch CLI 的默认开启状态（`1.1.0` 没有关闭参数）。
-- CI 只校验包结构、签名、配置和嵌入内容，不代表真机运行验证。工作流仍使用第 6 节的发布签名 Secrets 来签名独立模块。
+- CI 只校验包结构、签名、配置和嵌入内容，不代表真机运行验证。仅当 `module_source=build` 时才需要配置第 6 节的发布签名 Secrets。
 
 独立模块 APK 继续由 Release 工作流生成。如需更新客户端基线，先核实新版本和签名证书，再更新 `config/up366.json`；更新 NPatch 时同步更新 `config/npatch.json` 的版本、下载地址、JAR SHA-256 和签名证书 SHA-256。
 

@@ -1,9 +1,25 @@
 name: Build integrated client
 
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      module_source:
+        description: "Module source: fetch release from Adkimsm/up366-hook or build from current branch"
+        type: choice
+        default: release
+        options:
+          - release
+          - build
+      module_tag:
+        description: "Release tag when module_source=release (leave empty for latest)"
+        type: string
+        default: ""
 
 permissions:
   contents: read
+
+env:
+  RELEASE_REPO: Adkimsm/up366-hook
 
 jobs:
   integrated:
@@ -14,16 +30,106 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: ./.github/actions/build-module
-        id: module
+      - name: Read pinned tool and client metadata
+        id: pinned
+        run: |
+          set -euo pipefail
+          {
+            echo "client_version=$(jq -er .versionName config/up366.json)"
+            echo "client_sha256=$(jq -er .sha256 config/up366.json)"
+            echo "npatch_version=$(jq -er .version config/npatch.json)"
+            echo "npatch_sha256=$(jq -er .sha256 config/npatch.json)"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Set up Java for NPatch
+        if: ${{ (inputs.module_source || 'release') == 'release' }}
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Fetch signed module from release
+        id: release_module
+        if: ${{ (inputs.module_source || 'release') == 'release' }}
+        env:
+          MODULE_TAG: ${{ inputs.module_tag }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          args=(--repo "$RELEASE_REPO" --output "$RUNNER_TEMP/module-release.apk")
+          if [[ -n ${MODULE_TAG:-} ]]; then
+            args+=(--tag "$MODULE_TAG")
+          fi
+          bash scripts/ci/fetch-module-release.sh "${args[@]}"
+
+      - name: Build signed module from source
+        id: build_module
+        if: ${{ inputs.module_source == 'build' }}
+        uses: ./.github/actions/build-module
         with:
           keystore: ${{ secrets.KEYSTORE_BASE64 }}
           store-password: ${{ secrets.KEYSTORE_STORE_PASSWORD }}
           key-alias: ${{ secrets.KEY_ALIAS }}
           key-password: ${{ secrets.KEY_PASSWORD }}
 
-      - name: Download and verify pinned official client
-        run: bash scripts/ci/verify-client.sh --output "$RUNNER_TEMP/up366-client.apk"
+      - name: Resolve module metadata
+        id: module
+        env:
+          MODULE_SOURCE: ${{ inputs.module_source || 'release' }}
+          RELEASE_NAME: ${{ steps.release_module.outputs.name }}
+          RELEASE_CODE: ${{ steps.release_module.outputs.code }}
+          RELEASE_ASSET: ${{ steps.release_module.outputs.asset }}
+          RELEASE_SHA256: ${{ steps.release_module.outputs.sha256 }}
+          RELEASE_COMMIT: ${{ steps.release_module.outputs.commit }}
+          RELEASE_REPO_OUT: ${{ steps.release_module.outputs.release_repo }}
+          RELEASE_TAG_OUT: ${{ steps.release_module.outputs.release_tag }}
+          RELEASE_URL_OUT: ${{ steps.release_module.outputs.release_url }}
+          BUILD_NAME: ${{ steps.build_module.outputs.name }}
+          BUILD_CODE: ${{ steps.build_module.outputs.code }}
+          BUILD_ASSET: ${{ steps.build_module.outputs.asset }}
+          BUILD_SHA256: ${{ steps.build_module.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          if [[ $MODULE_SOURCE == "release" ]]; then
+            {
+              echo "source=release"
+              echo "name=$RELEASE_NAME"
+              echo "code=$RELEASE_CODE"
+              echo "asset=$RELEASE_ASSET"
+              echo "sha256=$RELEASE_SHA256"
+              echo "commit=$RELEASE_COMMIT"
+              echo "release_repo=$RELEASE_REPO_OUT"
+              echo "release_tag=$RELEASE_TAG_OUT"
+              echo "release_url=$RELEASE_URL_OUT"
+            } >> "$GITHUB_OUTPUT"
+          else
+            {
+              echo "source=build"
+              echo "name=$BUILD_NAME"
+              echo "code=$BUILD_CODE"
+              echo "asset=$BUILD_ASSET"
+              echo "sha256=$BUILD_SHA256"
+              echo "commit=$GITHUB_SHA"
+              echo "release_repo="
+              echo "release_tag="
+              echo "release_url="
+            } >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Cache pinned official client
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/up366/client
+          key: up366-client-${{ steps.pinned.outputs.client_version }}-${{ steps.pinned.outputs.client_sha256 }}
+
+      - name: Prepare and verify pinned official client
+        run: bash scripts/ci/verify-client.sh --cache "$HOME/.cache/up366/client/up366-client.apk"
+
+      - name: Cache pinned NPatch CLI
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/up366/npatch
+          key: npatch-cli-${{ steps.pinned.outputs.npatch_version }}-${{ steps.pinned.outputs.npatch_sha256 }}
 
       - name: Integrate module into client
         id: integrate
@@ -37,7 +143,10 @@ jobs:
           outdir="$RUNNER_TEMP/dist"
           mkdir -p "$outdir"
           bash scripts/ci/patch-client.sh \
-            "$RUNNER_TEMP/up366-client.apk" "$MODULE_ASSET" "$outdir/$base.apk"
+            --jar "$HOME/.cache/up366/npatch/npatch-cli.jar" \
+            "$HOME/.cache/up366/client/up366-client.apk" \
+            "$MODULE_ASSET" \
+            "$outdir/$base.apk"
           {
             echo "base=$base"
             echo "outdir=$outdir"
@@ -50,31 +159,53 @@ jobs:
           OUTDIR: ${{ steps.integrate.outputs.outdir }}
         run: |
           bash scripts/ci/verify-integrated.sh \
-            "$RUNNER_TEMP/up366-client.apk" "$MODULE_ASSET" "$OUTDIR/$BASE.apk"
+            "$HOME/.cache/up366/client/up366-client.apk" "$MODULE_ASSET" "$OUTDIR/$BASE.apk"
 
       - name: Write build information
         env:
+          MODULE_SOURCE: ${{ steps.module.outputs.source }}
           MODULE_NAME: ${{ steps.module.outputs.name }}
+          MODULE_CODE: ${{ steps.module.outputs.code }}
+          MODULE_SHA256: ${{ steps.module.outputs.sha256 }}
+          MODULE_COMMIT: ${{ steps.module.outputs.commit }}
+          MODULE_RELEASE_REPO: ${{ steps.module.outputs.release_repo }}
+          MODULE_RELEASE_TAG: ${{ steps.module.outputs.release_tag }}
+          MODULE_RELEASE_URL: ${{ steps.module.outputs.release_url }}
           BASE: ${{ steps.integrate.outputs.base }}
           OUTDIR: ${{ steps.integrate.outputs.outdir }}
         run: |
           set -euo pipefail
-          module_code=$(jq -er '.elements[0].versionCode' module/build/outputs/apk/release/output-metadata.json)
           apk_sha256=$(cut -d ' ' -f1 "$OUTDIR/$BASE.apk.sha256")
           jq -n \
+            --arg moduleSource "$MODULE_SOURCE" \
             --arg moduleName "$MODULE_NAME" \
-            --argjson moduleCode "$module_code" \
-            --arg moduleCommit "$GITHUB_SHA" \
+            --argjson moduleCode "$MODULE_CODE" \
+            --arg moduleCommit "$MODULE_COMMIT" \
+            --arg moduleSha256 "$MODULE_SHA256" \
+            --arg releaseRepo "$MODULE_RELEASE_REPO" \
+            --arg releaseTag "$MODULE_RELEASE_TAG" \
+            --arg releaseUrl "$MODULE_RELEASE_URL" \
             --arg file "$BASE.apk" \
             --arg sha256 "$apk_sha256" \
             --slurpfile client config/up366.json \
             --slurpfile npatch config/npatch.json \
             '{
-              module: {
-                versionName: $moduleName,
-                versionCode: $moduleCode,
-                commit: $moduleCommit
-              },
+              module: (
+                {
+                  source: $moduleSource,
+                  versionName: $moduleName,
+                  versionCode: $moduleCode,
+                  commit: (if ($moduleCommit | length) > 0 then $moduleCommit else null end),
+                  sha256: $moduleSha256
+                }
+                + (if $moduleSource == "release" then {
+                    release: {
+                      repo: $releaseRepo,
+                      tag: $releaseTag,
+                      url: $releaseUrl
+                    }
+                  } else {} end)
+              ),
               client: $client[0],
               npatch: $npatch[0],
               apk: {

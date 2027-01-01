@@ -17,12 +17,18 @@ outputs:
   name:
     description: Module version name
     value: ${{ steps.version.outputs.name }}
+  code:
+    description: Module version code
+    value: ${{ steps.version.outputs.code }}
   tag:
     description: LSPosed release tag
     value: ${{ steps.version.outputs.tag }}
   asset:
     description: Signed module APK path
     value: ${{ steps.version.outputs.asset }}
+  sha256:
+    description: Signed module APK SHA-256
+    value: ${{ steps.version.outputs.sha256 }}
 runs:
   using: composite
   steps:
@@ -77,14 +83,17 @@ runs:
         code=$(jq -er '.elements[0].versionCode' "$dir/output-metadata.json")
         name=$(jq -er '.elements[0].versionName' "$dir/output-metadata.json")
         (cd "$dir" && sha256sum module-release.apk > module-release.apk.sha256)
+        sha256=$(cut -d ' ' -f1 "$dir/module-release.apk.sha256")
         {
           echo "### 模块 $name ($code)"
           echo
           echo "- Commit: \`$GITHUB_SHA\`"
-          echo "- SHA-256: \`$(cut -d ' ' -f1 "$dir/module-release.apk.sha256")\`"
+          echo "- SHA-256: \`$sha256\`"
         } >> "$GITHUB_STEP_SUMMARY"
         {
           echo "name=$name"
+          echo "code=$code"
           echo "tag=$code-$name"
           echo "asset=$dir/module-release.apk"
+          echo "sha256=$sha256"
         } >> "$GITHUB_OUTPUT"
