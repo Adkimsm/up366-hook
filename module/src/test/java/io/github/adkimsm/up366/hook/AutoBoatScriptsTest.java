@@ -44,12 +44,14 @@ public final class AutoBoatScriptsTest {
         assertTrue(start.contains("_selectedIndex"));
         assertTrue(start.contains("pendingLookup"));
         assertTrue(start.contains("_wordMeaning"));
+        assertTrue(start.contains("lastWrong"));
+        assertTrue(start.contains("splitCnTokens"));
         assertTrue(start.contains("provideAnswer"));
         assertTrue(start.contains("answerDelayMs:120"));
         assertTrue(start.contains("nextDelayMs:240"));
 
-        String provide = AutoBoatScripts.provideAnswerScript("Q1|100", 0, "ed_db");
-        assertTrue(provide.contains("c.provideAnswer(\"Q1|100\",0,\"ed_db\")"));
+        String provide = AutoBoatScripts.provideAnswerScript("Q1|100", 0, "ed_db", 2040, 0);
+        assertTrue(provide.contains("c.provideAnswer(\"Q1|100\",0,\"ed_db\",2040,0)"));
 
         String update = AutoBoatScripts.updateScript(new AutoBoatScripts.Options(false, 80, 50, 60));
         assertTrue(update.contains(AutoBoatScripts.CONTROLLER_KEY));

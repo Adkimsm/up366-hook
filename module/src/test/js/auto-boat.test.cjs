@@ -378,11 +378,11 @@ test('v2 requests dictionary lookup, submits matched answer, advances on correct
 
   // Simulate dictionary miss for Q2 (matchIndex = -1 -> picks index 0 '报告', which is wrong -> WrongWordCard opens).
   dom.window.eval(
-    `window.__up366_auto_boat.provideAnswer(${JSON.stringify(s2.pendingLookup.qid)}, -1, 'miss')`
+    `window.__up366_auto_boat.provideAnswer(${JSON.stringify(s2.pendingLookup.qid)}, -1, 'miss', 0, 0)`
   );
 
-  // Wait for tick to dismiss WrongWordCard (skipAnim=true), learn 'budget' -> '预算', advance to Q3,
-  // and auto-answer Q3 using the in-page learned cache WITHOUT needing a dictionary lookup!
+  // Wait for tick to dismiss WrongWordCard (skipAnim=true), learn 'budget' -> '预算', report lastWrong once,
+  // advance to Q3, and auto-answer Q3 using the in-page learned cache WITHOUT needing a dictionary lookup!
   await sleep(220);
   const s3 = JSON.parse(dom.window.eval(statusScript));
   assert.equal(game.getWrongDismissed(), 1);
@@ -390,6 +390,13 @@ test('v2 requests dictionary lookup, submits matched answer, advances on correct
   assert.equal(s3.correct, 2);
   assert.equal(s3.wrong, 1);
   assert.equal(s3.dictSource, 'learned');
+  assert.ok(s3.lastWrong, 'should report one-shot lastWrong diagnostic on WrongWordCard');
+  assert.equal(s3.lastWrong.source, 'miss');
+  assert.equal(s3.lastWrong.word, 'budget');
+  assert.equal(s3.lastWrong.meaning, '预算');
+  // Subsequent status call should clear one-shot lastWrong
+  const s3After = JSON.parse(dom.window.eval(statusScript));
+  assert.equal(s3After.lastWrong, null);
   assert.deepEqual(game.selected, [
     { qid: 'Q1', idx: 0, text: '废墟' },
     { qid: 'Q2', idx: 0, text: '报告' },
@@ -399,5 +406,41 @@ test('v2 requests dictionary lookup, submits matched answer, advances on correct
   const stopped = JSON.parse(dom.window.eval(stopScript));
   assert.equal(stopped.running, false);
   assert.equal(game.aa.bgTweenDuration, 0.35);
+  dom.window.close();
+});
+
+test('v2 matchLearned does not false-match single-char distractors inside multi-char learned meanings', async () => {
+  const dom = makeDom();
+  const game = makeV2Game([
+    {
+      questionId: 'M1',
+      questionText: 'market',
+      optionList: [{ optionId: 1, text: '市场' }, { optionId: 2, text: '苹果' }],
+      correctIdx: 0
+    },
+    {
+      questionId: 'M2',
+      questionText: 'market',
+      optionList: [{ optionId: 1, text: '市' }, { optionId: 2, text: '预算' }],
+      correctIdx: 1
+    }
+  ]);
+  installCocosMock(dom.window, [game.aa, game.wrongCard]);
+
+  const s0 = JSON.parse(dom.window.eval(start100Script));
+  assert.ok(s0.pendingLookup);
+  dom.window.eval(
+    `window.__up366_auto_boat.provideAnswer(${JSON.stringify(s0.pendingLookup.qid)}, 0, 'ed_db', 2040, 0)`
+  );
+
+  // After M1 succeeds and advances to M2, '市' is NOT a full token in learned '市场',
+  // so matchLearned must NOT auto-pick '市' and must instead request a dictionary lookup!
+  await sleep(160);
+  const s1 = JSON.parse(dom.window.eval(statusScript));
+  assert.equal(s1.answered, 1);
+  assert.ok(s1.pendingLookup, 'should defer to dictionary lookup instead of false single-char indexOf');
+  assert.equal(s1.pendingLookup.questionId, 'M2');
+
+  dom.window.eval(stopScript);
   dom.window.close();
 });

@@ -106,6 +106,10 @@ final class AutoBoat {
         if (previous != null && !previous.stopped.get()) {
             stopRun(previous, null);
         }
+        if (activity != null) {
+            final Context appCtx = activity.getApplicationContext();
+            DICT_WORKER.execute(() -> RegattaDictionary.warmUp(appCtx));
+        }
         InjectedUi.refreshAutoBoatState();
 
         resolveTarget(activity, probe -> {
@@ -235,9 +239,28 @@ final class AutoBoat {
 
             JSONObject learned = obj.optJSONObject("lastLearned");
             if (learned != null) {
-                RegattaDictionary.learn(
-                        learned.optString("word", ""),
-                        learned.optString("meaning", ""));
+                final Context appCtx = run.webView.getContext().getApplicationContext();
+                final String word = learned.optString("word", "");
+                final String meaning = learned.optString("meaning", "");
+                DICT_WORKER.execute(() -> RegattaDictionary.learn(appCtx, word, meaning));
+            }
+
+            JSONObject wrong = obj.optJSONObject("lastWrong");
+            if (wrong != null) {
+                LogSink.event("auto_boat_wrong",
+                        "protocol", wrong.optString("protocol", ""),
+                        "source", wrong.optString("source", ""),
+                        "score", Integer.toString(wrong.optInt("score", 0)),
+                        "second_score", Integer.toString(wrong.optInt("secondScore", 0)),
+                        "intentional", Boolean.toString(wrong.optBoolean("intentional", false)));
+                LogSink.rawEvent("auto_boat_wrong_raw",
+                        "source", wrong.optString("source", ""),
+                        "score", Integer.toString(wrong.optInt("score", 0)),
+                        "second_score", Integer.toString(wrong.optInt("secondScore", 0)),
+                        "word", wrong.optString("word", ""),
+                        "chosen", wrong.optString("chosen", ""),
+                        "options", String.valueOf(wrong.optJSONArray("options")),
+                        "meaning", wrong.optString("meaning", ""));
             }
 
             JSONObject pending = obj.optJSONObject("pendingLookup");
@@ -261,7 +284,8 @@ final class AutoBoat {
                             if (run.stopped.get() || run.gen != generation) return;
                             evaluate(run.webView,
                                     AutoBoatScripts.provideAnswerScript(
-                                            qid, match.index, match.source),
+                                            qid, match.index, match.source,
+                                            match.score, match.secondScore),
                                     after -> {
                                         if (qid.equals(run.inFlightQid)) run.inFlightQid = "";
                                         if (!run.stopped.get() && run.gen == generation) {
@@ -303,6 +327,7 @@ final class AutoBoat {
             JSONObject obj = new JSONObject(json);
             obj.remove("pendingLookup");
             obj.remove("lastLearned");
+            obj.remove("lastWrong");
             return obj.toString();
         } catch (Throwable ignored) {
             return json;
