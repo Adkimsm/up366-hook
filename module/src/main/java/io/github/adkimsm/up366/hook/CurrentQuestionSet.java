@@ -75,6 +75,7 @@ final class CurrentQuestionSet {
         if (!question.options.isEmpty() || question.answerText.length() > 0
                 || question.questionType == XmlQuestionPackage.TYPE_FILL_BLANK
                 || question.questionType == XmlQuestionPackage.TYPE_JUDGE
+                || question.questionType == XmlQuestionPackage.TYPE_M_CHOOSE_N
                 || XmlQuestionPackage.isTextAnswerType(question.questionType)) {
             out.add(toItem(question));
         }

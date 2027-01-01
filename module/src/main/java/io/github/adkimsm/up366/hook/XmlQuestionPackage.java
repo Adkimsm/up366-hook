@@ -34,6 +34,7 @@ final class XmlQuestionPackage {
     static final int TYPE_FILL_BLANK = 4;
     static final int TYPE_LINE_MATCH = 6;
     static final int TYPE_ASK_ANS = 7;
+    static final int TYPE_M_CHOOSE_N = 11;
     static final int TYPE_TRANSLATE = 15;
     static final int TYPE_SENTENCE_REWRITING = 16;
     static final int TYPE_CHAPTER_DICTATION = 19;
@@ -215,7 +216,7 @@ final class XmlQuestionPackage {
             }
             return ParsedAnswer.ok(raw, AnswerRecord.FORMAT_SINGLE_CHOICE);
         }
-        if (type == TYPE_FILL_BLANK || isTextAnswerType(type)) {
+        if (type == TYPE_FILL_BLANK || type == TYPE_M_CHOOSE_N || isTextAnswerType(type)) {
             if (answersNode == null) {
                 return ParsedAnswer.missing(AnswerRecord.FORMAT_FILL_BLANK, "answer_field_absent", false);
             }

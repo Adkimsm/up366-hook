@@ -26,6 +26,8 @@ public final class CommonAnswerScriptsTest {
         mixed.put("f3", "[{\"id\":\"1\",\"answer\":\"first\"},{\"id\":\"2\",\"answer\":\"second/2nd\"}]");
         mixed.put("m1", "A,C");
         mixed.put("j1", "T");
+        mixed.put("p1", "[{\"id\":\"1\",\"answer\":\"D\"},{\"id\":\"2\",\"answer\":\"C\"},"
+                + "{\"id\":\"3\",\"answer\":\"B\"},{\"id\":\"4\",\"answer\":\"F\"},{\"id\":\"5\",\"answer\":\"A\"}]");
         Files.write(target.resolveSibling("common-fill-mixed.js"),
                 CommonAnswerScripts.fill(mixed).getBytes(StandardCharsets.UTF_8));
 
@@ -39,6 +41,11 @@ public final class CommonAnswerScriptsTest {
         translate.put("a1", "Because it rained.||Due to the rain.");
         Files.write(target.resolveSibling("common-fill-translate.js"),
                 CommonAnswerScripts.fill(translate).getBytes(StandardCharsets.UTF_8));
+
+        Map<String, String> pickInvalid = new LinkedHashMap<>();
+        pickInvalid.put("pBad", "[{\"id\":\"1\",\"answer\":\"1\"}]");
+        Files.write(target.resolveSibling("common-fill-pick-invalid.js"),
+                CommonAnswerScripts.fill(pickInvalid).getBytes(StandardCharsets.UTF_8));
 
         String sample = System.getenv("UP366_XML_SAMPLE");
         if (sample != null && !sample.isEmpty()) {
@@ -54,6 +61,7 @@ public final class CommonAnswerScriptsTest {
             for (QuestionModel question : CompositeQuestionExpander.flatten(parsed.roots)) {
                 if (question.questionType != 1 && question.questionType != 2
                         && question.questionType != 3 && question.questionType != 4
+                        && question.questionType != 11
                         && !XmlQuestionPackage.isTextAnswerType(question.questionType)) continue;
                 org.json.JSONObject object = new org.json.JSONObject();
                 object.put("question_id", question.questionId);

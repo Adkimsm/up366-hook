@@ -243,6 +243,63 @@ public final class XmlQuestionPackageTest {
     }
 
     @Test
+    public void parsesMChooseNWithBlankAndChoiceOptions() throws Exception {
+        File directory = temp.newFolder().getCanonicalFile();
+        write(directory, "paper.xml", "<elements>"
+                + "<element id='sec1' type='2'><section_text>阅读七选五</section_text></element>"
+                + "<element id='p1' type='3'><question_type>11</question_type><qlib_qst_type>453</qlib_qst_type>"
+                + "<ref_section_id>sec1</ref_section_id><ref_question_id>p1</ref_question_id>"
+                + "<question_text><![CDATA[<p>Intro {{1}} Body {{2}} Mid {{3}} Next {{4}} End {{5}}</p>]]></question_text>"
+                + "<options>"
+                + "<option id='1' flag='1' score='2.5' />"
+                + "<option id='2' flag='1' score='2.5' />"
+                + "<option id='3' flag='1' score='2.5' />"
+                + "<option id='4' flag='1' score='2.5' />"
+                + "<option id='5' flag='1' score='2.5' />"
+                + "<option id='A' flag='2' score='2.5'>Sentence A</option>"
+                + "<option id='B' flag='2' score='2.5'>Sentence B</option>"
+                + "<option id='C' flag='2' score='2.5'>Sentence C</option>"
+                + "<option id='D' flag='2' score='2.5'>Sentence D</option>"
+                + "<option id='E' flag='2' score='0'>Sentence E</option>"
+                + "<option id='F' flag='2' score='2.5'>Sentence F</option>"
+                + "<option id='G' flag='2' score='0'>Sentence G</option>"
+                + "</options></element>"
+                + "<element id='p2' type='3'><question_type>11</question_type><qlib_qst_type>453</qlib_qst_type>"
+                + "<ref_section_id>sec1</ref_section_id><ref_question_id>p2</ref_question_id>"
+                + "<question_text>Missing {{1}}</question_text>"
+                + "<options><option id='1' flag='1' /><option id='A' flag='2'>Opt A</option></options></element>"
+                + "</elements>");
+        write(directory, "correctAnswer.xml", "<elements>"
+                + "<element id='p1'><answers>"
+                + "<answer id='1' score='2.5'>D</answer>"
+                + "<answer id='2' score='2.5'>C</answer>"
+                + "<answer id='3' score='2.5'>B</answer>"
+                + "<answer id='4' score='2.5'>F</answer>"
+                + "<answer id='5' score='2.5'>A</answer>"
+                + "</answers></element>"
+                + "<element id='p2'><answers /></element>"
+                + "</elements>");
+
+        XmlQuestionPackage.Result result = XmlQuestionPackage.parse(directory, IDENTITY);
+        CurrentQuestionSet.Snapshot snapshot = CurrentQuestionSet.build(IDENTITY, result.roots, true);
+        assertEquals(Arrays.asList(
+                "【阅读七选五】",
+                "1. Intro ___ Body ___ Mid ___ Next ___ End ___：(1) D；(2) C；(3) B；(4) F；(5) A",
+                "2. Missing ___：（无答案）"),
+                CurrentQuestionSet.renderAnswerLines(snapshot));
+        assertEquals(1, result.report.answersPresent);
+        assertEquals(1, result.report.answersMissing);
+        assertEquals(0, result.report.unsupportedFormats);
+        assertEquals(XmlQuestionPackage.TYPE_M_CHOOSE_N, result.records.get(0).questionType);
+        JSONArray picks = new JSONArray(result.records.get(0).answerValue);
+        assertEquals(5, picks.length());
+        assertEquals("D", picks.getJSONObject(0).getString("answer"));
+        assertEquals("A", picks.getJSONObject(4).getString("answer"));
+        assertEquals("answer_field_empty", result.records.get(1).missingReason);
+        assertEquals(1, CurrentQuestionSet.answers(snapshot).size());
+    }
+
+    @Test
     public void matchesAllAnswersInLocalTwentyQuestionSample() throws Exception {
         String sample = System.getenv("UP366_XML_SAMPLE");
         assumeTrue(sample != null && !sample.isEmpty());

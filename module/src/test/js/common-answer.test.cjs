@@ -12,6 +12,7 @@ const { createApp, defineComponent, h, reactive, nextTick } = vue;
 const script = fs.readFileSync(path.resolve(__dirname, '../../../build/generated-test-scripts/common-fill.js'), 'utf8');
 const mixedScript = fs.readFileSync(path.resolve(__dirname, '../../../build/generated-test-scripts/common-fill-mixed.js'), 'utf8');
 const translateScript = fs.readFileSync(path.resolve(__dirname, '../../../build/generated-test-scripts/common-fill-translate.js'), 'utf8');
+const pickInvalidScript = fs.readFileSync(path.resolve(__dirname, '../../../build/generated-test-scripts/common-fill-pick-invalid.js'), 'utf8');
 
 let clicks = 0;
 const states = { DEFAULT: 0, CHECKED: 1, WRONG: 2, CORRECTED: 3, UNCHECKED_CORRECTED: 4 };
@@ -138,31 +139,56 @@ test('a different paper with unrelated question IDs is not modified', () => {
   f.app.unmount();
 });
 
-test('fills fill-blank (single, slash alternatives, multi-blank), multi-choice, and judge questions', () => {
+test('fills fill-blank (single, slash alternatives, multi-blank), multi-choice, judge, and M-choose-N questions', () => {
   document.body.innerHTML = '<div id="app"></div>';
   const FillBlank = defineComponent({
     name: 'FillBlank', __name: 'FillBlank', props: ['questionObj', 'userStatus', 'resultData'],
     setup: () => () => h('div', { class: 'fill-blank' })
   });
+  const PickNFromM = defineComponent({
+    name: 'PickNFromM', __name: 'PickNFromM', props: ['questionObj', 'userStatus', 'resultData'],
+    setup: () => () => h('div', { class: 'pick-n-from-m' })
+  });
+  const pickOptions = [
+    { id: '1', flag: '1', content: '' }, { id: '2', flag: '1', content: '' },
+    { id: '3', flag: '1', content: '' }, { id: '4', flag: '1', content: '' },
+    { id: '5', flag: '1', content: '' },
+    { id: 'A', flag: '2', content: 'Opt A' }, { id: 'B', flag: '2', content: 'Opt B' },
+    { id: 'C', flag: '2', content: 'Opt C' }, { id: 'D', flag: '2', content: 'Opt D' },
+    { id: 'E', flag: '2', content: 'Opt E' }, { id: 'F', flag: '2', content: 'Opt F' },
+    { id: 'G', flag: '2', content: 'Opt G' }
+  ];
   const questions = reactive({
     f1: { question_id: 'f1', question_type: 4, question_text: '{{1}} n. 传统', options: [{ id: '1', content: '' }] },
     f2: { question_id: 'f2', question_type: 4, question_text: '{{1}} n. 举止', options: [{ id: '1', content: '' }] },
     f3: { question_id: 'f3', question_type: 4, question_text: '{{1}} and {{2}}', options: [{ id: '1', content: '' }, { id: '2', content: '' }] },
     m1: { question_id: 'm1', question_type: 2, question_text: 'Pick two', options: [{ id: 'A', content: 'Alpha' }, { id: 'B', content: 'Bravo' }, { id: 'C', content: 'Charlie' }] },
-    j1: { question_id: 'j1', question_type: 3, question_text: 'True or false?' }
+    j1: { question_id: 'j1', question_type: 3, question_text: 'True or false?' },
+    p1: { question_id: 'p1', question_type: 11, question_text: '{{1}} {{2}} {{3}} {{4}} {{5}}', options: pickOptions }
   });
   const record = reactive({
     f1: { questionId: 'f1', questionType: 4, answers: [{ id: 1, answer: '', timestamp: 0 }] },
     f2: { questionId: 'f2', questionType: 4, answers: [{ id: 1, answer: '', timestamp: 0 }] },
     f3: { questionId: 'f3', questionType: 4, answers: [{ id: 1, answer: '', timestamp: 0 }, { id: 2, answer: '', timestamp: 0 }] },
     m1: { questionId: 'm1', questionType: 2, answers: [] },
-    j1: { questionId: 'j1', questionType: 3, answers: '', timestamp: 0 }
+    j1: { questionId: 'j1', questionType: 3, answers: '', timestamp: 0 },
+    p1: {
+      questionId: 'p1', questionType: 11, timestamp: 0,
+      answers: [
+        { id: 5, answer: 'D', timestamp: 1 },
+        { id: 1, answer: 'G', timestamp: 1 },
+        { id: 2, answer: '', timestamp: 0 },
+        { id: 3, answer: '', timestamp: 0 },
+        { id: 4, answer: '', timestamp: 0 }
+      ]
+    }
   });
   const view = defineComponent({
     props: ['questionMap', 'userStatusRecord', 'isSubmit'], emits: ['update-user-status'],
-    setup: (p) => () => h('div', [h(FillBlank, {
-      questionObj: questions.f1, userStatus: record.f1, resultData: { result: -1 }
-    })])
+    setup: (p) => () => h('div', [
+      h(FillBlank, { questionObj: questions.f1, userStatus: record.f1, resultData: { result: -1 } }),
+      h(PickNFromM, { questionObj: questions.p1, userStatus: record.p1, resultData: { result: -1 } })
+    ])
   });
   const app = createApp({ render: () => h(view, {
     questionMap: new Map(Object.entries(questions)), userStatusRecord: record, isSubmit: false,
@@ -171,9 +197,10 @@ test('fills fill-blank (single, slash alternatives, multi-blank), multi-choice, 
   app.mount('#app');
 
   const first = JSON.parse(dom.window.eval(mixedScript));
-  assert.equal(first.filled, 5);
-  assert.equal(first.verified, 5);
-  assert.equal(first.updated, 5);
+  assert.equal(first.filled, 6);
+  assert.equal(first.verified, 6);
+  assert.equal(first.updated, 6);
+  assert.equal(first.blocked, 0);
   assert.equal(first.failed, 0);
   assert.equal(record.f1.answers[0].answer, 'tradition');
   assert.equal(record.f2.answers[0].answer, 'behavior');
@@ -181,10 +208,62 @@ test('fills fill-blank (single, slash alternatives, multi-blank), multi-choice, 
   assert.equal(record.f3.answers[1].answer, 'second');
   assert.deepEqual(Array.from(record.m1.answers, x => x.answer), ['A', 'C']);
   assert.equal(record.j1.answers, 'T');
+  assert.deepEqual(Array.from(record.p1.answers, x => ({ id: x.id, answer: x.answer })), [
+    { id: 1, answer: 'D' }, { id: 2, answer: 'C' }, { id: 3, answer: 'B' },
+    { id: 4, answer: 'F' }, { id: 5, answer: 'A' }
+  ]);
+  assert.ok(record.p1.answers.every(x => x.timestamp > 0));
 
   const second = JSON.parse(dom.window.eval(mixedScript));
-  assert.equal(second.verified, 5);
+  assert.equal(second.verified, 6);
   assert.equal(second.updated, 0);
+  app.unmount();
+});
+
+test('blocks already-graded PickNFromM questions and rejects blank-slot or missing options', () => {
+  document.body.innerHTML = '<div id="app"></div>';
+  const PickNFromM = defineComponent({
+    name: 'PickNFromM', __name: 'PickNFromM', props: ['questionObj', 'userStatus', 'resultData'],
+    setup: () => () => h('div', { class: 'pick-n-from-m' })
+  });
+  const pickOptions = [
+    { id: '1', flag: '1', content: '' },
+    { id: 'A', flag: '2', content: 'Opt A' },
+    { id: 'B', flag: '2', content: 'Opt B' },
+    { id: 'C', flag: '2', content: 'Opt C' },
+    { id: 'D', flag: '2', content: 'Opt D' },
+    { id: 'F', flag: '2', content: 'Opt F' }
+  ];
+  const questions = reactive({
+    p1: { question_id: 'p1', question_type: 11, question_text: '{{1}}', options: pickOptions },
+    pBad: { question_id: 'pBad', question_type: 11, question_text: '{{1}}', options: pickOptions }
+  });
+  const record = reactive({
+    p1: { questionId: 'p1', questionType: 11, answers: [{ id: 1, answer: '', timestamp: 0 }] },
+    pBad: { questionId: 'pBad', questionType: 11, answers: [{ id: 1, answer: '', timestamp: 0 }] }
+  });
+  const view = defineComponent({
+    props: ['questionMap', 'userStatusRecord', 'resultDataRecord', 'isSubmit'], emits: ['update-user-status'],
+    setup: () => () => h('div', [
+      h(PickNFromM, { questionObj: questions.p1, userStatus: record.p1, resultData: { result: 1 } }),
+      h(PickNFromM, { questionObj: questions.pBad, userStatus: record.pBad, resultData: { result: -1 } })
+    ])
+  });
+  const app = createApp({ render: () => h(view, {
+    questionMap: new Map(Object.entries(questions)), userStatusRecord: record,
+    resultDataRecord: { p1: { result: 1 }, pBad: { result: -1 } }, isSubmit: false,
+    onUpdateUserStatus: (status, id) => { record[id] = status; }
+  }) });
+  app.mount('#app');
+
+  const graded = JSON.parse(dom.window.eval(mixedScript));
+  assert.equal(graded.blocked, 1);
+  assert.equal(record.p1.answers[0].answer, '');
+
+  const invalid = JSON.parse(dom.window.eval(pickInvalidScript));
+  assert.equal(invalid.noOption, 1);
+  assert.equal(invalid.updated, 0);
+  assert.equal(record.pBad.answers[0].answer, '');
   app.unmount();
 });
 
