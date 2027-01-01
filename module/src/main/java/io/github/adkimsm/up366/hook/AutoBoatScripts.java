@@ -138,7 +138,7 @@ final class AutoBoatScripts {
                 + "if(!opt){state.skipped++;state.lastKey=key;state.lastAction='skip_no_option';"
                 + "state.lastError='option_missing';return;}"
                 + "var evType=clickEventType(window.cc);"
-                + "if(opt.node&&typeof opt.node.emit==='function'){try{opt.node.emit(evType);}catch(e){}}"
+                + "if(opt.node&&typeof opt.node.emit==='function'){try{opt.node.emit(evType,opt.node);}catch(e){}}"
                 + "if(!aa._answered&&typeof aa.onSelect==='function'){try{aa.onSelect(chosen);}catch(e){"
                 + "state.lastError=String(e&&e.message||e);}}"
                 + "state.lastKey=key;state.answered++;"

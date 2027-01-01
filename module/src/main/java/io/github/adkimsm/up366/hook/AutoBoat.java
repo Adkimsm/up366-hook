@@ -260,8 +260,18 @@ final class AutoBoat {
             return;
         }
         final WebView webView = candidates.get(index);
+        final AtomicBoolean settled = new AtomicBoolean(false);
+        final Runnable timeout = () -> {
+            if (settled.compareAndSet(false, true)) {
+                LogSink.event("auto_boat_probe_timeout", "index", Integer.toString(index));
+                probeNext(candidates, index + 1, bestScore, bestView, bestHasArea, done);
+            }
+        };
+        MAIN.postDelayed(timeout, 600L);
         try {
             webView.evaluateJavascript(AutoBoatScripts.probeScript(), value -> {
+                if (!settled.compareAndSet(false, true)) return;
+                MAIN.removeCallbacks(timeout);
                 try {
                     JSONObject probed = new JSONObject(PageDevTools.unwrapJson(value));
                     int score = scoreProbe(probed, webView);
@@ -276,7 +286,10 @@ final class AutoBoat {
                 probeNext(candidates, index + 1, bestScore, bestView, bestHasArea, done);
             });
         } catch (Throwable ignored) {
-            probeNext(candidates, index + 1, bestScore, bestView, bestHasArea, done);
+            if (settled.compareAndSet(false, true)) {
+                MAIN.removeCallbacks(timeout);
+                probeNext(candidates, index + 1, bestScore, bestView, bestHasArea, done);
+            }
         }
     }
 
@@ -294,7 +307,9 @@ final class AutoBoat {
     }
 
     private static List<WebView> collectCandidates(Activity activity) {
-        List<WebView> result = new ArrayList<>(WebViewFinder.collect(activity));
+        List<WebView> foreground = WebViewFinder.collect(activity);
+        if (!foreground.isEmpty()) return foreground;
+        List<WebView> result = new ArrayList<>();
         synchronized (TRACKED) {
             for (int i = TRACKED.size() - 1; i >= 0; i--) {
                 WebView webView = TRACKED.get(i).get();
@@ -302,7 +317,8 @@ final class AutoBoat {
                     TRACKED.remove(i);
                     continue;
                 }
-                if (!result.contains(webView) && result.size() < MAX_TRACKED) {
+                if (webView.isAttachedToWindow() && webView.isShown()
+                        && !result.contains(webView) && result.size() < MAX_TRACKED) {
                     result.add(webView);
                 }
             }
