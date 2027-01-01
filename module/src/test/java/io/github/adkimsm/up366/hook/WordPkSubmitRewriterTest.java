@@ -18,21 +18,55 @@ import static org.junit.Assert.assertTrue;
 public final class WordPkSubmitRewriterTest {
 
     @Test
-    public void matchesRegularPkAndWordKingSubmitOnly() {
+    public void matchesRegularPkPracticeAndWordKingSubmit() {
         assertTrue(WordPkSubmitRewriter.isTargetUrl(
                 "https://wordsbtl-api.up366.cn/client/wordsbtl/student/submit"));
+        assertTrue(WordPkSubmitRewriter.isTargetUrl(
+                "https://wordsbtl-api.up366.cn/client/wordsbtl/student/submit/practice"));
         assertTrue(WordPkSubmitRewriter.isTargetUrl(
                 "https://wordsbtl-api.up366.cn/client/wordsbtl/student/word-king/submit"));
         assertEquals("word_king", WordPkSubmitRewriter.kindOf(
                 "https://wordsbtl-api.up366.cn/client/wordsbtl/student/word-king/submit"));
+        assertEquals("word_pk_practice", WordPkSubmitRewriter.kindOf(
+                "https://wordsbtl-api.up366.cn/client/wordsbtl/student/submit/practice"));
         assertEquals("word_pk", WordPkSubmitRewriter.kindOf(
                 "https://wordsbtl-api.up366.cn/client/wordsbtl/student/submit"));
 
         assertFalse(WordPkSubmitRewriter.isTargetUrl(
-                "https://wordsbtl-api.up366.cn/client/wordsbtl/student/submit/practice"));
-        assertFalse(WordPkSubmitRewriter.isTargetUrl(
                 "https://wordsbtl-api.up366.cn/client/wordsbtl/student/start"));
         assertFalse(WordPkSubmitRewriter.isTargetUrl(null));
+    }
+
+    @Test
+    public void rewritesWrongWordPracticePkSubmitBody() throws Exception {
+        JSONObject submitJson = new JSONObject()
+                .put("duration", 11064)
+                .put("score", 50)
+                .put("totalNum", 50)
+                .put("rightNum", 50)
+                .put("wordInfos", new JSONArray()
+                        .put(new JSONObject().put("entryId", 3821).put("en", "lab/laboratory")
+                                .put("answerStatus", 1).put("answerTime", 1798804119189L))
+                        .put(new JSONObject().put("entryId", 351).put("en", "authority")
+                                .put("answerStatus", 1).put("answerTime", 1798804137269L)));
+        String body = "practiceId=E709839680488854B7C4B758C38BC6CB&submitJson="
+                + URLEncoder.encode(submitJson.toString(), StandardCharsets.UTF_8.name());
+
+        long now = 1_750_000_000_000L;
+        WordPkSubmitRewriter.Result result =
+                WordPkSubmitRewriter.rewriteFormBody(body, 90, now, new Random(5));
+
+        assertNotNull(result);
+        assertTrue(result.durationRewritten);
+        assertEquals(11064L, result.oldDurationMs);
+        assertEquals(90_000L, result.newDurationMs);
+        assertEquals(2, result.rewrittenTimes);
+        assertTrue(result.rewrittenBody.startsWith("practiceId=E709839680488854B7C4B758C38BC6CB&submitJson="));
+        JSONObject parsed = new JSONObject(result.fields.get(1).value);
+        assertEquals(90_000L, parsed.getLong("duration"));
+        assertEquals(50, parsed.getInt("rightNum"));
+        JSONArray infos = parsed.getJSONArray("wordInfos");
+        assertTrue(infos.getJSONObject(0).getLong("answerTime") < infos.getJSONObject(1).getLong("answerTime"));
     }
 
     @Test

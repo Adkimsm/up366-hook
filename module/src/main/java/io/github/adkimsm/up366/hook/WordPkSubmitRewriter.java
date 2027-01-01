@@ -13,11 +13,12 @@ import java.util.Locale;
 import java.util.Random;
 
 /**
- * Pure-Java rewriter for Word PK submission form payloads ({@code wordsbtl/student/submit} and
- * {@code word-king/submit}). Rewrites {@code submitJson.duration} (milliseconds, only when numeric
- * so timed non-scoring rounds keep their empty string) and {@code submitJson.wordInfos[].answerTime}
- * onto a plausible monotonic timeline ending near {@code nowMs}. Fails open (returns {@code null})
- * on any unknown or unparseable body.
+ * Pure-Java rewriter for Word PK submission form payloads ({@code wordsbtl/student/submit},
+ * {@code wordsbtl/student/submit/practice} for wrong-word PK, and {@code word-king/submit}).
+ * Rewrites {@code submitJson.duration} (milliseconds, only when numeric so timed non-scoring rounds
+ * keep their empty string) and {@code submitJson.wordInfos[].answerTime} onto a plausible monotonic
+ * timeline ending near {@code nowMs}. Fails open (returns {@code null}) on any unknown or
+ * unparseable body.
  */
 final class WordPkSubmitRewriter {
     static final int MIN_AUTO_SECONDS = 10;
@@ -60,17 +61,22 @@ final class WordPkSubmitRewriter {
 
     private WordPkSubmitRewriter() {}
 
-    /** Matches regular Word PK and Word King submit endpoints, excluding practice submits. */
+    /** Matches regular Word PK, wrong-word practice PK, and Word King submit endpoints. */
     static boolean isTargetUrl(String url) {
         if (url == null || url.isEmpty()) return false;
         String lower = url.toLowerCase(Locale.US);
-        if (lower.contains("word-king/submit")) return true;
-        return lower.contains("wordsbtl/student/submit") && !lower.contains("/submit/practice");
+        return lower.contains("word-king/submit")
+                || lower.contains("wordsbtl/student/submit");
     }
 
     static String kindOf(String url) {
-        if (url != null && url.toLowerCase(Locale.US).contains("word-king/submit")) {
+        if (url == null) return "word_pk";
+        String lower = url.toLowerCase(Locale.US);
+        if (lower.contains("word-king/submit")) {
             return "word_king";
+        }
+        if (lower.contains("/submit/practice")) {
+            return "word_pk_practice";
         }
         return "word_pk";
     }

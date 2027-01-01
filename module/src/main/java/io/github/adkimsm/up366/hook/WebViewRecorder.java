@@ -142,9 +142,10 @@ final class WebViewRecorder {
                 AutoBoat.onWebViewSeen(webView, url);
             }
             if ("page_started".equals(event) && url.startsWith("file://")) {
-                // Installed before the page's own scripts run, so its captured timer references are
-                // already compressed while auto_advance is switched on.
-                Automation.installPageHooks(webView);
+                // Install a dormant pass-through wrapper on listening question pages so scripts
+                // that capture timer/clock refs during init can be accelerated once advance starts,
+                // without affecting Word PK or other local H5 mini-apps.
+                Automation.installPageHooks(webView, url);
             }
             boolean logWebView = Config.enabled(webView.getContext(), Config.WEBVIEW);
             boolean probe = Config.enabled(webView.getContext(), Config.PROBE);

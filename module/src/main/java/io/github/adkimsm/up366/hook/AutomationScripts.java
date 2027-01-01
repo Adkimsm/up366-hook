@@ -1,5 +1,8 @@
 package io.github.adkimsm.up366.hook;
 
+import java.io.File;
+import java.net.URI;
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -29,39 +32,101 @@ final class AutomationScripts {
     }
 
     /**
-     * Installs the page hooks used by the fast-forward: long {@code setTimeout}/{@code setInterval}
-     * delays are compressed and the clock is accelerated so countdown-style waits collapse too.
-     * Counting the calls tells us whether the waits actually run through the page's JS. Idempotent.
+     * Pure-Java check matching local flipbook question pages (whose parent directory contains a
+     * {@code questions/} directory). Rejects Word PK ({@code study.html}), Personal Vocabulary
+     * ({@code resources/.../index.html}), and any other non-question local H5 pages.
+     */
+    static boolean isListeningQuestionPageUrl(String url) {
+        if (url == null || !url.toLowerCase(Locale.US).startsWith("file://")) return false;
+        File pageFile = localFileFromUrl(url);
+        if (pageFile == null) return false;
+        File parent = pageFile.getParentFile();
+        return parent != null && new File(parent, "questions").isDirectory();
+    }
+
+    private static File localFileFromUrl(String url) {
+        try {
+            String stripped = url;
+            int hash = stripped.indexOf('#');
+            if (hash >= 0) stripped = stripped.substring(0, hash);
+            int query = stripped.indexOf('?');
+            if (query >= 0) stripped = stripped.substring(0, query);
+            URI uri = URI.create(stripped);
+            if (!"file".equalsIgnoreCase(uri.getScheme())) return null;
+            String path = uri.getPath();
+            return path == null || path.isEmpty() ? null : new File(path);
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    /**
+     * Installs the page hooks in dormant (pass-through) mode at page start so scripts that capture
+     * {@code setTimeout}/{@code setInterval}/{@code Date.now}/{@code performance.now} during init
+     * capture our switchable wrapper without accelerating clocks or compressing timers until
+     * {@link #pageHooksScript(SpeedProfile)} explicitly activates it. Idempotent.
+     */
+    static String dormantPageHooksScript() {
+        return installOrUpdatePageHooks(false, 1, 0, 0);
+    }
+
+    /**
+     * Activates (or installs active) the page hooks used by the fast-forward: long
+     * {@code setTimeout}/{@code setInterval} delays are compressed and the clock is accelerated so
+     * countdown-style waits collapse too. Counting the calls tells us whether the waits actually
+     * run through the page's JS. Idempotent.
      */
     static String pageHooksScript(SpeedProfile profile) {
         SpeedProfile safe = profile == null ? SpeedProfile.of(SpeedProfile.DEFAULT_INDEX) : profile;
-        if (!safe.hooksPage()) return "(function(){return 'disabled';})()";
+        if (!safe.hooksPage()) {
+            return "(function(){try{var H=window.__up366_hooks;if(H)H.active=false;"
+                    + "return 'disabled';}catch(e){return 'disabled';}})()";
+        }
+        return installOrUpdatePageHooks(true, safe.clock, safe.timerMaxMs, safe.timerFloorMs);
+    }
+
+    private static String installOrUpdatePageHooks(boolean active, int speed,
+                                                   int timerMaxMs, int timerFloorMs) {
         return "(function(){try{"
-                + "if(window.__up366_hooks){return 'already';}"
-                + "var H={st:window.setTimeout,si:window.setInterval,dn:Date.now,"
-                + "pn:(window.performance&&window.performance.now)?window.performance.now:null,"
-                + "timerCalls:0,clockCalls:0,t0:Date.now(),speed:" + safe.clock + "};"
+                + "var H=window.__up366_hooks;"
+                + "if(H){"
+                + (active
+                ? "H.speed=" + speed + ";H.timerMaxMs=" + timerMaxMs
+                + ";H.timerFloorMs=" + timerFloorMs + ";H.t0=H.dn.call(Date);"
+                + "H.p0=(H.pn&&window.performance)?H.pn.call(window.performance):0;"
+                + "H.timerCalls=0;H.clockCalls=0;H.active=true;return 'activated';"
+                : "return 'already';")
+                + "}"
+                + "var dn=Date.now;"
+                + "var pn=(window.performance&&window.performance.now)?window.performance.now:null;"
+                + "H={st:window.setTimeout,si:window.setInterval,dn:dn,pn:pn,"
+                + "active:" + active + ",timerCalls:0,clockCalls:0,"
+                + "t0:dn.call(Date),p0:(pn&&window.performance)?pn.call(window.performance):0,"
+                + "speed:" + speed + ",timerMaxMs:" + timerMaxMs
+                + ",timerFloorMs:" + timerFloorMs + "};"
                 + "window.__up366_hooks=H;"
-                + "function c(ms){if(typeof ms!=='number'||ms<=" + safe.timerMaxMs + ")return ms;"
-                + "return Math.max(" + safe.timerFloorMs + ",Math.min(ms," + safe.timerMaxMs + "));}"
+                + "function c(ms){if(!H.active||typeof ms!=='number'||H.timerMaxMs<=0||ms<=H.timerMaxMs)return ms;"
+                + "return Math.max(H.timerFloorMs,Math.min(ms,H.timerMaxMs));}"
                 + "window.setTimeout=function(fn,ms){var a=Array.prototype.slice.call(arguments,2);"
                 + "var d=c(ms);if(d!==ms)H.timerCalls++;"
                 + "return H.st.apply(window,[fn,d].concat(a));};"
                 + "window.setInterval=function(fn,ms){var a=Array.prototype.slice.call(arguments,2);"
                 + "var d=c(ms);if(d!==ms)H.timerCalls++;"
                 + "return H.si.apply(window,[fn,d].concat(a));};"
-                + "Date.now=function(){H.clockCalls++;"
-                + "return H.t0+(H.dn.call(Date)-H.t0)*H.speed;};"
+                + "Date.now=function(){if(!H.active)return H.dn.call(Date);"
+                + "H.clockCalls++;return H.t0+(H.dn.call(Date)-H.t0)*H.speed;};"
                 + "try{if(H.pn&&window.performance){window.performance.now=function(){"
-                + "H.clockCalls++;return H.pn.call(window.performance)*H.speed;};}}catch(e){}"
-                + "return 'ok';"
+                + "if(!H.active)return H.pn.call(window.performance);"
+                + "H.clockCalls++;return H.p0+(H.pn.call(window.performance)-H.p0)*H.speed;};}}catch(e){}"
+                + "return '" + (active ? "ok" : "dormant") + "';"
                 + "}catch(e){return 'err';}})()";
     }
 
-    /** Restores every hooked function and returns the call counters as JSON. */
+    /** Deactivates and restores every hooked function and returns the call counters as JSON. */
     static String pageHooksRestoreScript() {
         return "(function(){try{"
                 + "var H=window.__up366_hooks;if(!H)return '{\"timerCalls\":0,\"clockCalls\":0}';"
+                + "H.active=false;"
                 + "window.setTimeout=H.st;window.setInterval=H.si;Date.now=H.dn;"
                 + "try{if(H.pn&&window.performance){window.performance.now=H.pn;}}catch(e){}"
                 + "delete window.__up366_hooks;"

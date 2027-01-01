@@ -10,10 +10,11 @@ import java.util.Random;
 
 /**
  * Runtime OkHttp half of Word PK submit-time disguise. Armed whenever {@link WordPk} is started
- * while {@link Config#SUBMIT_DISGUISE} is enabled. Intercepts {@code wordsbtl/student/submit} and
- * {@code word-king/submit} form POSTs (confirmed to go through {@code JSInterfaceV7.httpRequest}
- * -> OkHttp 4 {@code okhttp3.FormBody}) and rewrites {@code submitJson.duration} and
- * {@code wordInfos[].answerTime}. Fails open on every error.
+ * while {@link Config#SUBMIT_DISGUISE} is enabled. Intercepts {@code wordsbtl/student/submit}
+ * (including {@code /submit/practice} for wrong-word PK) and {@code word-king/submit} form POSTs
+ * (confirmed to go through {@code JSInterfaceV7.httpRequest} -> OkHttp 4 {@code okhttp3.FormBody})
+ * and rewrites {@code submitJson.duration} and {@code wordInfos[].answerTime}. Fails open on every
+ * error.
  */
 final class WordPkSubmitDisguise {
     private static final long ARM_TTL_MS = 30L * 60_000L;

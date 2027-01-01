@@ -291,6 +291,95 @@ test('page-level fetch hook rewrites submitJson duration and wordInfos answerTim
   assert.ok(rewritten.wordInfos[0].answerTime < rewritten.wordInfos[1].answerTime);
   assert.ok(rewritten.wordInfos[0].answerTime > 1700000000000);
 
+  // Also covers 错题本单词 PK (/submit/practice).
+  capturedBody = null;
+  const practiceBody = 'practiceId=P1&submitJson=' + encodeURIComponent(JSON.stringify(payload));
+  dom.window.fetch('https://wordsbtl-api.up366.cn/client/wordsbtl/student/submit/practice', {
+    method: 'POST',
+    body: practiceBody
+  });
+  assert.ok(capturedBody);
+  const practiceParams = new URLSearchParams(capturedBody);
+  const practiceRewritten = JSON.parse(practiceParams.get('submitJson'));
+  assert.equal(practiceRewritten.duration, 60000);
+  assert.ok(practiceRewritten.wordInfos[0].answerTime < practiceRewritten.wordInfos[1].answerTime);
+
+  dom.window.eval(stopScript);
+  dom.window.close();
+});
+
+test('dormant pageHooks stays pass-through until activated, accelerates captured refs, and restores cleanly', async () => {
+  const dormantScript = fs.readFileSync(path.join(scriptDir, 'automation-hooks-dormant.js'), 'utf8');
+  const activateScript = fs.readFileSync(path.join(scriptDir, 'automation-hooks-activate.js'), 'utf8');
+  const restoreScript = fs.readFileSync(path.join(scriptDir, 'automation-hooks-restore.js'), 'utf8');
+
+  const dom = makeDom('<div id="app"></div>');
+  assert.equal(dom.window.eval(dormantScript), 'dormant');
+
+  // Simulate page script capturing Date.now and setTimeout during init.
+  const capturedDateNow = dom.window.Date.now;
+  const capturedSetTimeout = dom.window.setTimeout;
+
+  // While dormant, Date.now stays 1x real time and long timers are NOT compressed.
+  const realStart = Date.now();
+  const d0 = capturedDateNow();
+  await sleep(60);
+  const d1 = capturedDateNow();
+  const realElapsed = Date.now() - realStart;
+  assert.ok((d1 - d0) < realElapsed * 3, `dormant Date.now drifted: ${d1 - d0}ms vs ${realElapsed}ms`);
+  assert.equal(dom.window.__up366_hooks.clockCalls, 0);
+
+  let longTimerFiredEarly = false;
+  const longId = capturedSetTimeout(() => { longTimerFiredEarly = true; }, 500);
+  await sleep(120);
+  assert.equal(longTimerFiredEarly, false, 'dormant setTimeout must not compress timers');
+  dom.window.clearTimeout(longId);
+  assert.equal(dom.window.__up366_hooks.timerCalls, 0);
+
+  // Activating accelerates the ALREADY CAPTURED references.
+  assert.equal(dom.window.eval(activateScript), 'activated');
+  const a0 = capturedDateNow();
+  await sleep(50);
+  const a1 = capturedDateNow();
+  assert.ok((a1 - a0) >= 800, `activated Date.now should run ~40x, got ${a1 - a0}ms`);
+
+  let compressedFired = false;
+  const tStart = Date.now();
+  await new Promise(resolve => {
+    capturedSetTimeout(() => { compressedFired = true; resolve(); }, 5000);
+  });
+  assert.equal(compressedFired, true);
+  assert.ok(Date.now() - tStart < 500, 'activated setTimeout must compress 5000ms timer');
+
+  // Restoring deactivates captured references immediately.
+  const stats = JSON.parse(dom.window.eval(restoreScript));
+  assert.ok(stats.timerCalls >= 1);
+  assert.ok(stats.clockCalls >= 2);
+  assert.equal(dom.window.__up366_hooks, undefined);
+
+  const r0 = capturedDateNow();
+  await sleep(60);
+  const r1 = capturedDateNow();
+  assert.ok((r1 - r0) < 300, `restored captured Date.now must return to 1x, got ${r1 - r0}ms`);
+
+  dom.window.close();
+});
+
+test('WordPk startScript defensively clears active automation pageHooks', async () => {
+  const activateScript = fs.readFileSync(path.join(scriptDir, 'automation-hooks-activate.js'), 'utf8');
+  const dom = makeDom('<div id="app" class="word"></div>');
+
+  assert.equal(dom.window.eval(activateScript), 'ok');
+  assert.ok(dom.window.__up366_hooks && dom.window.__up366_hooks.active === true);
+
+  dom.window.eval(start100Script);
+  assert.equal(dom.window.__up366_hooks, undefined, 'WordPk must clear lingering automation hooks');
+
+  const t0 = dom.window.Date.now();
+  await sleep(60);
+  const t1 = dom.window.Date.now();
+  assert.ok((t1 - t0) < 300, `Date.now must be real time after WordPk start, got ${t1 - t0}ms`);
+
   dom.window.eval(stopScript);
   dom.window.close();
 });

@@ -74,7 +74,15 @@ public final class AutomationScriptsTest {
     }
 
     @Test
-    public void pageHooksCompressTimersAccelerateClockAndRestore() {
+    public void pageHooksCompressTimersAccelerateClockAndRestore() throws Exception {
+        String dormant = AutomationScripts.dormantPageHooksScript();
+        assertTrue(dormant.contains("active:false"));
+        assertTrue(dormant.contains("if(!H.active)return H.dn.call(Date)"));
+        assertTrue(dormant.contains("window.setTimeout"));
+        assertTrue(dormant.contains("window.setInterval"));
+        assertTrue(dormant.contains("Date.now"));
+        assertTrue(dormant.contains("performance.now"));
+
         String hooks = AutomationScripts.pageHooksScript(SpeedProfile.of(2));
         assertTrue(hooks.contains("window.setTimeout"));
         assertTrue(hooks.contains("window.setInterval"));
@@ -82,16 +90,60 @@ public final class AutomationScriptsTest {
         assertTrue(hooks.contains("performance.now"));
         assertTrue(hooks.contains("timerCalls"));
         assertTrue(hooks.contains("clockCalls"));
-        assertTrue(hooks.contains("Math.min(ms,60)"));
+        assertTrue(hooks.contains("timerMaxMs:60"));
         assertTrue(hooks.contains("speed:40"));
+        assertTrue(hooks.contains("H.active=true"));
 
         String restore = AutomationScripts.pageHooksRestoreScript();
+        assertTrue(restore.contains("H.active=false"));
         assertTrue(restore.contains("window.setTimeout=H.st"));
         assertTrue(restore.contains("window.setInterval=H.si"));
         assertTrue(restore.contains("Date.now=H.dn"));
         assertTrue(restore.contains("delete window.__up366_hooks"));
 
         assertTrue(AutomationScripts.pageHooksStatsScript().contains("clockCalls"));
+
+        java.nio.file.Path dir = java.nio.file.Paths.get("build/generated-test-scripts");
+        java.nio.file.Files.createDirectories(dir);
+        java.nio.file.Files.write(dir.resolve("automation-hooks-dormant.js"),
+                dormant.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        java.nio.file.Files.write(dir.resolve("automation-hooks-activate.js"),
+                hooks.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        java.nio.file.Files.write(dir.resolve("automation-hooks-restore.js"),
+                restore.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    }
+
+    @Test
+    public void listeningQuestionPageUrlRequiresSiblingQuestionsDir() throws Exception {
+        java.nio.file.Path tmp = java.nio.file.Files.createTempDirectory("up366-page-scope");
+        try {
+            java.nio.file.Path listenPage = tmp.resolve("flipbook/bookA/ch1/p1/1.html");
+            java.nio.file.Files.createDirectories(listenPage.getParent().resolve("questions"));
+            java.nio.file.Files.write(listenPage, "<html></html>".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+
+            java.nio.file.Path pkPage = tmp.resolve("flipbook/0156577C1FC3EBED47B6F91F8CB978DD/study.html");
+            java.nio.file.Files.createDirectories(pkPage.getParent());
+            java.nio.file.Files.write(pkPage, "<html></html>".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+
+            java.nio.file.Path vocabPage = tmp.resolve("resources/2127689808229695560/index.html");
+            java.nio.file.Files.createDirectories(vocabPage.getParent());
+            java.nio.file.Files.write(vocabPage, "<html></html>".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+
+            assertTrue(AutomationScripts.isListeningQuestionPageUrl(listenPage.toUri().toString()));
+            assertTrue(AutomationScripts.isListeningQuestionPageUrl(listenPage.toUri().toString() + "?t=1#/q1"));
+            assertFalse(AutomationScripts.isListeningQuestionPageUrl(pkPage.toUri().toString() + "#/personalPk"));
+            assertFalse(AutomationScripts.isListeningQuestionPageUrl(pkPage.toUri().toString() + "#/pking"));
+            assertFalse(AutomationScripts.isListeningQuestionPageUrl(vocabPage.toUri().toString() + "?v=1#/personal-vocabulary"));
+            assertFalse(AutomationScripts.isListeningQuestionPageUrl("https://regatta.up366.cn/index.html"));
+            assertFalse(AutomationScripts.isListeningQuestionPageUrl(null));
+            assertFalse(AutomationScripts.isListeningQuestionPageUrl(""));
+        } finally {
+            java.nio.file.Files.walk(tmp)
+                    .sorted(java.util.Comparator.reverseOrder())
+                    .forEach(p -> {
+                        try { java.nio.file.Files.deleteIfExists(p); } catch (Exception ignored) {}
+                    });
+        }
     }
 
     @Test

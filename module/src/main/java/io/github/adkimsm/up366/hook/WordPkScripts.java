@@ -15,12 +15,29 @@ package io.github.adkimsm.up366.hook;
  *       compresses {@code .is-clicked/.is-wrong/.is-moving} animations and accelerates
  *       {@code page.isPlus}.</li>
  *   <li>Defense-in-depth page-level {@code fetch}/{@code XMLHttpRequest} submit-time rewrite for
- *       {@code wordsbtl/student/submit} and {@code word-king/submit} when armed.</li>
+ *       {@code wordsbtl/student/submit} (including {@code /submit/practice} for wrong-word PK) and
+ *       {@code word-king/submit} when armed.</li>
  * </ul>
  */
 final class WordPkScripts {
     static final String CONTROLLER_KEY = "__up366_word_pk";
     static final String SKIP_STYLE_ID = "up366-pk-skip-style";
+    private static final String WORD_PK_BOOK_ID = "0156577c1fc3ebed47b6f91f8cb978dd";
+
+    /** Matches local Word PK pages (regular PK, 错题本单词 PK, and 词王争霸). */
+    static boolean isWordPkPageUrl(String url) {
+        if (url == null || url.isEmpty()) return false;
+        String lower = url.toLowerCase(java.util.Locale.US);
+        if (!lower.startsWith("file://")) return false;
+        if (lower.contains("/flipbook/" + WORD_PK_BOOK_ID + "/study.html")) return true;
+        int hash = lower.indexOf("/study.html#");
+        if (hash < 0) return false;
+        String route = lower.substring(hash);
+        return route.contains("personalpk")
+                || route.contains("pking")
+                || route.contains("pk-index")
+                || route.contains("ciilin-hegemony");
+    }
 
     static final class Options {
         final boolean skipAnim;
@@ -61,7 +78,7 @@ final class WordPkScripts {
                 + "var choice=anyVis('.u3-pk-core');"
                 + "var spell=anyVis('.u3-spell');"
                 + "var pkShell=!!(document.querySelector('#app.word,.word-pk,.u3-page-index,"
-                + ".u3-page-pking,.u3-pk-count,.u3-spell-pk-count'));"
+                + ".u3-page-pking,.u3-page-personal-pk,.u3-pk-count,.u3-spell-pk-count'));"
                 + "var c=window." + CONTROLLER_KEY + ";"
                 + "var href='';try{href=location.href;}catch(e){}"
                 + "var b=0;try{b=Math.min((document.body&&document.body.textContent"
@@ -276,9 +293,16 @@ final class WordPkScripts {
                 + "else{state.wrong++;state.lastAction='spell_wrong';}"
                 + "state.spellAwaitAt=now();}}"
 
+                + "function restoreAutomationHooks(){try{var H=window.__up366_hooks;if(!H)return;"
+                + "H.active=false;"
+                + "if(H.st)window.setTimeout=H.st;if(H.si)window.setInterval=H.si;"
+                + "if(H.dn)Date.now=H.dn;"
+                + "try{if(H.pn&&window.performance)window.performance.now=H.pn;}catch(e){}"
+                + "delete window.__up366_hooks;}catch(e){}}"
+
                 + "function isPkSubmitUrl(u){if(!u)return false;var l=String(u).toLowerCase();"
                 + "if(l.indexOf('word-king/submit')!==-1)return true;"
-                + "return l.indexOf('wordsbtl/student/submit')!==-1&&l.indexOf('/submit/practice')===-1;}"
+                + "return l.indexOf('wordsbtl/student/submit')!==-1;}"
                 + "function rewriteSubmitFormBody(body){if(!activeCfg.disguiseEnabled||typeof body!=='string'||body.indexOf('submitJson')===-1)return body;"
                 + "try{var pairs=body.split('&'),idx=-1,rawVal='';"
                 + "for(var i=0;i<pairs.length;i++){var eq=pairs[i].indexOf('=');"
@@ -327,6 +351,7 @@ final class WordPkScripts {
                 + "accuracy:activeCfg.accuracy,intervalMs:activeCfg.intervalMs,submitRewrites:state.submitRewrites};}"
 
                 + "var api={state:state,start:function(nextCfg){activeCfg=nextCfg||activeCfg;"
+                + "restoreAutomationHooks();"
                 + "installSubmitHook();applySkipStyle(!!activeCfg.skipAnim);"
                 + "if(!state.running){state.running=true;state.mode='waiting';state.lastKey='';"
                 + "state.pendingKey='';state.blockedKey='';state.awaitKey='';state.speedAt=0;state.warnedKey='';"

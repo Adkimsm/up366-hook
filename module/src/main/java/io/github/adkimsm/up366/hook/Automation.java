@@ -161,20 +161,22 @@ final class Automation {
     }
 
     /**
-     * Installs the page hooks as early as possible (page start) so the page's own captured timer
-     * references are already compressed. Only active while {@code auto_advance} is switched on.
+     * Installs dormant (pass-through) page hooks at page start on listening flipbook question
+     * pages only, so scripts that capture timer/clock references during init can still be
+     * accelerated once {@link #advance} starts — without distorting timers or clocks on idle pages,
+     * Word PK ({@code study.html}), Personal Vocabulary, or other local H5 mini-apps.
      */
-    static void installPageHooks(final WebView webView) {
-        if (webView == null) return;
+    static void installPageHooks(final WebView webView, final String url) {
+        if (webView == null || !AutomationScripts.isListeningQuestionPageUrl(url)) return;
         try {
             if (!Config.enabled(webView.getContext(), Config.AUTO_ADVANCE)) return;
+            if (!SpeedProfile.of(Config.speedProfile(webView.getContext())).hooksPage()) return;
         } catch (Throwable ignored) {
             return;
         }
         MAIN.post(() -> {
             try {
-                webView.evaluateJavascript(
-                        AutomationScripts.pageHooksScript(SpeedProfile.of(Config.speedProfile(webView.getContext()))),
+                webView.evaluateJavascript(AutomationScripts.dormantPageHooksScript(),
                         value -> { });
             } catch (Throwable error) {
                 LogSink.error("automation_page_hooks", error);

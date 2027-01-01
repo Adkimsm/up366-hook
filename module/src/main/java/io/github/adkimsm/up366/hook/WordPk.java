@@ -49,12 +49,56 @@ final class WordPk {
     static void onWebViewSeen(WebView webView, String url) {
         if (webView == null) return;
         synchronized (TRACKED) {
+            boolean exists = false;
             for (WeakReference<WebView> ref : TRACKED) {
-                if (ref.get() == webView) return;
+                if (ref.get() == webView) {
+                    exists = true;
+                    break;
+                }
             }
-            TRACKED.add(new WeakReference<>(webView));
-            while (TRACKED.size() > MAX_TRACKED) TRACKED.remove(0);
+            if (!exists) {
+                TRACKED.add(new WeakReference<>(webView));
+                while (TRACKED.size() > MAX_TRACKED) TRACKED.remove(0);
+            }
         }
+        maybeHandoff(webView, url);
+    }
+
+    /**
+     * When the user pre-started Word PK on an entry page (e.g. 个性化词本首页) and tapping
+     * "开始PK" opens {@code study.html} in a new WebView/Activity via {@code openWebView}, migrate
+     * the active waiting session onto the new Word PK WebView automatically.
+     */
+    private static void maybeHandoff(final WebView webView, final String url) {
+        if (!WordPkScripts.isWordPkPageUrl(url)) return;
+        final Run current = active;
+        if (current == null || current.stopped.get() || current.webView == webView) return;
+        if (!"waiting".equals(lastMode)) return;
+        MAIN.post(() -> {
+            Run latest = active;
+            if (latest == null || latest.stopped.get() || latest.webView == webView) return;
+            if (!"waiting".equals(lastMode)) return;
+            if (latest.stopped.compareAndSet(false, true)) {
+                evaluate(latest.webView, WordPkScripts.stopScript(), ignored -> { });
+            }
+            final int gen = ++generation;
+            Context context = webView.getContext();
+            if (Config.enabled(context, Config.SUBMIT_DISGUISE)) {
+                WordPkSubmitDisguise.arm();
+            }
+            WordPkScripts.Options options = optionsFor(context);
+            Run next = new Run(webView, gen);
+            active = next;
+            lastMode = "waiting";
+            LogSink.event("word_pk_handoff",
+                    "url", LogSink.limit(LogSink.redact(url), 160));
+            evaluate(webView, WordPkScripts.startScript(options), json -> {
+                if (gen != generation || next.stopped.get()) return;
+                updateCountersFromJson(json);
+                InjectedUi.refreshWordPkState();
+                schedulePoll(next);
+            });
+        });
     }
 
     static boolean isRunning() {
